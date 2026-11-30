@@ -18,6 +18,7 @@ const providersDb = await import("../../src/lib/db/providers.ts");
 const compliance = await import("../../src/lib/compliance/index.ts");
 const scheduler = await import("../../src/shared/services/modelSyncScheduler.ts");
 const modelSyncRoute = await import("../../src/app/api/providers/[id]/sync-models/route.ts");
+const builderOptionsRoute = await import("../../src/app/api/combos/builder/options/route.ts");
 const { findStaleComboModelRefs, findAllStaleComboModelRefs } =
   await import("../../src/lib/combos/staleModelRefs.ts");
 

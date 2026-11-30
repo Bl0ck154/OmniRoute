@@ -81,8 +81,8 @@ describe("migrationRunner/constants — exact small-table snapshots", () => {
 // ── large tables — count + shape + spot-checks (corruption guard) ─────────────
 
 describe("migrationRunner/constants — large-table integrity", () => {
-  it("RENAMED_MIGRATION_COMPATIBILITY has 124 well-formed entries", () => {
-    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 124);
+  it("RENAMED_MIGRATION_COMPATIBILITY has 127 well-formed entries", () => {
+    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 127);
     assert.deepEqual(
       RENAMED_MIGRATION_COMPATIBILITY.filter(
         (entry) => entry.fromName === "agent_session_messages"
@@ -186,7 +186,18 @@ describe("migrationRunner/constants — large-table integrity", () => {
   });
 
   it("RENAMED_MIGRATION_COMPATIBILITY spot-checks the boundary renames", () => {
-    const first = RENAMED_MIGRATION_COMPATIBILITY[0];
+    assert.deepEqual(
+      RENAMED_MIGRATION_COMPATIBILITY.filter((e) => e.toName === "proxy_logs_attempt_timing"),
+      ["223", "224"].map((fromVersion) => ({
+        fromVersion,
+        fromName: "proxy_logs_attempt_timing",
+        toVersion: "900",
+        toName: "proxy_logs_attempt_timing",
+      }))
+    );
+    const first = RENAMED_MIGRATION_COMPATIBILITY.find(
+      (e) => e.fromVersion === "022" && e.fromName === "call_logs_summary_storage"
+    );
     assert.deepEqual(first, {
       fromVersion: "022",
       fromName: "call_logs_summary_storage",
