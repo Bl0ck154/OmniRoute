@@ -388,6 +388,7 @@ test("Codex Images records a relative reset while avoiding retries of partially 
 
   assert.equal(result.status, 429);
   assert.equal(result.retryable, undefined);
+  assert.equal(result.submissionState, "ambiguous");
   assert.equal(calls.length, 2);
   assert.equal(
     getModelLockoutInfo("codex", credentials.connectionId, "gpt-image-2")?.remainingMs,

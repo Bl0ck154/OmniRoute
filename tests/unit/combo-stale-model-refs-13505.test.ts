@@ -14,6 +14,7 @@ process.env.API_KEY_SECRET = process.env.API_KEY_SECRET || "stale-refs-13505-tes
 const core = await import("../../src/lib/db/core.ts");
 const modelsDb = await import("../../src/lib/db/models.ts");
 const combosDb = await import("../../src/lib/db/combos.ts");
+const apiKeysDb = await import("../../src/lib/db/apiKeys.ts");
 const providersDb = await import("../../src/lib/db/providers.ts");
 const compliance = await import("../../src/lib/compliance/index.ts");
 const scheduler = await import("../../src/shared/services/modelSyncScheduler.ts");
@@ -184,8 +185,12 @@ test("#13505 builder options expose stale refs across providers for the editor b
     [["editor-13505", `${PROVIDER}/gone-model`]]
   );
 
+  const key = await apiKeysDb.createApiKey("combo-editor", "machine-13505", ["manage"]);
+  apiKeysDb.clearApiKeyCaches();
   const response = await builderOptionsRoute.GET(
-    new Request("http://localhost/api/combos/builder/options")
+    new Request("http://localhost/api/combos/builder/options", {
+      headers: { Authorization: `Bearer ${key.key}` },
+    })
   );
   assert.equal(response.status, 200);
   const body = (await response.json()) as SyncBody;

@@ -44,6 +44,7 @@ type CodexImagesFailure = {
   error: unknown;
   retryable: boolean;
   quotaResetAtMs?: number;
+  ambiguous?: boolean;
 };
 type CodexImagesOutcome = CodexImagesSuccess | CodexImagesFailure;
 
@@ -99,6 +100,7 @@ function readImagesResponse(raw: string): CodexImagesOutcome {
       status: 502,
       error: "Codex Images API returned no b64_json image",
       retryable: false,
+      ambiguous: true,
     };
   }
   return {
@@ -255,6 +257,7 @@ export async function handleCodexImagesApi({
         status: 502,
         error: `Image provider error: ${message}`,
         retryable: false,
+        ambiguous: true,
       };
     }
     let raw: string;
@@ -268,6 +271,7 @@ export async function handleCodexImagesApi({
         status: 502,
         error: `Image provider response error: ${message}`,
         retryable: false,
+        ambiguous: true,
       };
     }
     if (!response.ok) {
@@ -280,7 +284,8 @@ export async function handleCodexImagesApi({
         ok: false,
         status: response.status,
         error: safeError,
-        retryable: isCodexChatGptModelAccessError(response.status, raw, model),
+        // Dedicated Images 429s require a confirmed quota reset before rotation.
+        retryable: response.status !== 429 && isCodexChatGptModelAccessError(response.status, raw, model),
         quotaResetAtMs: getImageQuotaResetAtMs(response.status, raw),
       };
     }
@@ -289,6 +294,11 @@ export async function handleCodexImagesApi({
 
   const outcomes = await Promise.all(Array.from({ length: requestedCount }, () => fetchOne()));
   const retryImageQuota = recordImageQuotaCooldown(provider, model, connectionId, outcomes);
+  const safeToReplay = outcomes.every(
+    (outcome) => isFailure(outcome) && !outcome.ambiguous &&
+      (outcome.retryable || outcome.status === 401 || (outcome.quotaResetAtMs ?? 0) > Date.now())
+  );
+  const ambiguousBatch = outcomes.some((outcome) => !isFailure(outcome) || outcome.ambiguous);
 
   const collected: string[] = [];
   let created: number | null = null;
@@ -304,7 +314,8 @@ export async function handleCodexImagesApi({
         error: outcome.error,
         requestBody: requestBodyForLog,
         path: logPath,
-        ...(outcome.retryable || retryImageQuota ? { retryable: true } : {}),
+        ...(safeToReplay && (outcome.retryable || retryImageQuota) ? { retryable: true } : {}),
+        ...(ambiguousBatch ? { submissionState: "ambiguous" as const } : {}),
       });
     }
     collected.push(...outcome.images);
