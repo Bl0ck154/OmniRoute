@@ -167,7 +167,7 @@ const GEMINI_36_FLASH_MODEL_SPEC = {
 } satisfies ModelSpec;
 
 export const MODEL_SPECS: Record<string, ModelSpec> = {
-  // Public API limits; the Codex OAuth registry carries its own smaller context cap.
+  // Public API limits; Codex's smaller window lives in its provider registry.
   "gpt-6.1-sol": {
     ...GPT_5_6_MODEL_SPEC,
     aliases: ["openai/gpt-6.1-sol"],
@@ -523,7 +523,7 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     supportsTools: true,
     supportsVision: true,
     adaptiveThinkingOnly: true,
-    aliases: BEDROCK_CLAUDE_ALIASES("claude-haiku-5-5"),
+    aliases: BEDROCK_CLAUDE_ALIASES("claude-haiku-5-5", "claude-haiku-5.5"),
   },
 
   // ── Claude Sonnet 5.5 ───────────────────────────────────────────
