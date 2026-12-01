@@ -2934,9 +2934,25 @@ async function handleCodexImageGeneration({
     Array.from({ length: requestedCount }, () => fetchOneImage())
   );
 
+  const failures = imageResults.filter((result) => result.ok === false);
+  if (failures.length > 0) {
+    // All fan-out children have settled. Never replay a batch after a partial
+    // success or an interrupted submission, even if its first failure was 401.
+    const ambiguous = imageResults.some(
+      (result) => result.ok || result.error.submissionState === "ambiguous"
+    );
+    const failure =
+      failures.find((result) => result.error.status !== 401 && !result.error.retryable) ||
+      failures[0];
+    return saveImageErrorResult({
+      ...failure.error,
+      ...(ambiguous ? { retryable: false, submissionState: "ambiguous" as const } : {}),
+    });
+  }
+
   const collected: Array<{ b64_json: string; revised_prompt?: string }> = [];
   for (const imageResult of imageResults) {
-    if (!imageResult.ok) return saveImageErrorResult(imageResult.error);
+    if (!imageResult.ok) continue;
     for (const item of imageResult.items) {
       collected.push({
         b64_json: item.b64,
