@@ -210,3 +210,30 @@ test("cleanup enforces retention and total byte cap by deleting oldest attempts"
   assert.equal(fs.existsSync(firstDir), false);
   assert.equal(fs.existsSync(secondDir), true);
 });
+
+test("large canonical base64 and data URLs are retained without payload regex matching", () => {
+  const baseDir = enableSink();
+  const capture = eligible();
+  assert.ok(capture);
+  const png = Buffer.alloc(8 * 1024 * 1024 + 1, 0x5a);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  const encoded = png.toString("base64");
+  const stored = persistOrderForgeImageArtifacts({
+    capture,
+    baseDir,
+    responseBody: {
+      data: [
+        { b64_json: encoded },
+        { url: `data:image/png;base64,${encoded}` },
+        { b64_json: encoded.slice(0, -4) + "!!!!" },
+        { b64_json: encoded.slice(0, -4) + "AAAA\\n" },
+        { url: `data:image/gif;base64,${encoded}` },
+      ],
+    },
+  });
+  assert.equal(stored.length, 2);
+  for (const artifact of stored) {
+    assert.equal(artifact.sizeBytes, png.length);
+    assert.deepEqual(fs.readFileSync(artifact.path), png);
+  }
+});
