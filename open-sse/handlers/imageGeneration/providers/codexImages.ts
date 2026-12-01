@@ -284,7 +284,6 @@ export async function handleCodexImagesApi({
         ok: false,
         status: response.status,
         error: safeError,
-        // Dedicated Images 429s require a confirmed quota reset before rotation.
         retryable: response.status !== 429 && isCodexChatGptModelAccessError(response.status, raw, model),
         quotaResetAtMs: getImageQuotaResetAtMs(response.status, raw),
       };
@@ -294,30 +293,34 @@ export async function handleCodexImagesApi({
 
   const outcomes = await Promise.all(Array.from({ length: requestedCount }, () => fetchOne()));
   const retryImageQuota = recordImageQuotaCooldown(provider, model, connectionId, outcomes);
-  const safeToReplay = outcomes.every(
-    (outcome) => isFailure(outcome) && !outcome.ambiguous &&
-      (outcome.retryable || outcome.status === 401 || (outcome.quotaResetAtMs ?? 0) > Date.now())
-  );
-  const ambiguousBatch = outcomes.some((outcome) => !isFailure(outcome) || outcome.ambiguous);
+
+  const failures = outcomes.filter(isFailure);
+  if (failures.length > 0) {
+    const ambiguousBatch = failures.length !== outcomes.length || failures.some((f) => f.ambiguous);
+    const isAccountRejection = (failure: CodexImagesFailure) =>
+      !failure.ambiguous &&
+      (failure.retryable || failure.status === 401 || (failure.quotaResetAtMs ?? 0) > Date.now());
+    const safeToReplay = !ambiguousBatch && failures.every(isAccountRejection);
+    const failure = failures.find((f) => !isAccountRejection(f)) || failures[0];
+    return saveImageErrorResult({
+      provider,
+      model,
+      status: failure.status,
+      startTime,
+      error: failure.error,
+      requestBody: requestBodyForLog,
+      path: logPath,
+      ...(safeToReplay && (failure.retryable || retryImageQuota) ? { retryable: true } : {}),
+      ...(ambiguousBatch ? { submissionState: "ambiguous" as const } : {}),
+    });
+  }
 
   const collected: string[] = [];
   let created: number | null = null;
   let outputFormat: string | null = null;
   let usage: unknown = undefined;
   for (const outcome of outcomes) {
-    if (isFailure(outcome)) {
-      return saveImageErrorResult({
-        provider,
-        model,
-        status: outcome.status,
-        startTime,
-        error: outcome.error,
-        requestBody: requestBodyForLog,
-        path: logPath,
-        ...(safeToReplay && (outcome.retryable || retryImageQuota) ? { retryable: true } : {}),
-        ...(ambiguousBatch ? { submissionState: "ambiguous" as const } : {}),
-      });
-    }
+    if (isFailure(outcome)) continue;
     collected.push(...outcome.images);
     created = created ?? outcome.created;
     outputFormat = outputFormat ?? outcome.outputFormat;

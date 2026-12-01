@@ -222,8 +222,7 @@ export async function executeImageWithCredentialFallback({
     if (refreshedScopeDenial) return refreshedScopeDenial;
     lastCredentials = currentCredentials;
     lastResult = await execute(currentCredentials);
-    // A paid image POST may have reached upstream even if no response arrived.
-    // Never resubmit it on another credential after an ambiguous failure.
+    // A partially successful or interrupted paid image submission is not safe to replay.
     const shouldTryAnotherAccount =
       lastResult.submissionState !== "ambiguous" &&
       (Number(lastResult.status) === 401 ||
