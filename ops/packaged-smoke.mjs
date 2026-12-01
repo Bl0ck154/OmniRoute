@@ -67,7 +67,7 @@ try {
   // `new Request(request, ...)` crashed with a private-#state TypeError while
   // health, /v1/models and the dashboard all remained green. A deliberately
   // unknown model reaches the route deterministically without any provider
-  // credentials and must be rejected as a normal 400, never a runtime 500.
+  // credentials and must be rejected as 404 model_not_found, never a runtime 500.
   const createKeyResponse = await fetch(`${origin}/api/keys`, {
     method: "POST",
     headers: {
@@ -94,9 +94,9 @@ try {
       stream: false,
     }),
   });
-  if (chatProbe.status !== 400) {
-    const body = await chatProbe.text().catch(() => "");
-    throw new Error(`chat route expected 400, got ${chatProbe.status}: ${body.slice(0, 500)}`);
+  const chatBody = await chatProbe.json().catch(() => null);
+  if (chatProbe.status !== 404 || chatBody?.error?.code !== "model_not_found") {
+    throw new Error(`chat route expected 404 model_not_found, got ${chatProbe.status}: ${JSON.stringify(chatBody).slice(0, 500)}`);
   }
 
   browser = await chromium.launch({ headless: true });
