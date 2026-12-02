@@ -2873,8 +2873,28 @@ async function handleCodexImageGeneration({
 
     const quotaAfter = await observeCodexImageQuota(credentials, model, response);
 
+    let rawSSE: string;
+    try {
+      rawSSE = await response.text();
+    } catch (error) {
+      const message = sanitizeErrorMessage(error);
+      if (log) log.error("IMAGE", `${provider} response read error: ${message}`);
+      return {
+        ok: false as const,
+        error: {
+          provider,
+          model,
+          status: 502,
+          startTime,
+          error: `Image provider response interrupted: ${message}`,
+          requestBody: requestBodyForLog,
+          path: logPath,
+          submissionState: "ambiguous" as const,
+        },
+      };
+    }
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = rawSSE;
       const safeError = sanitizeImageProviderError(errorText);
       const safeErrorLog =
         typeof safeError === "string" ? safeError : JSON.stringify(safeError ?? {});
@@ -2896,26 +2916,6 @@ async function handleCodexImageGeneration({
       };
     }
 
-    let rawSSE: string;
-    try {
-      rawSSE = await response.text();
-    } catch (error) {
-      const message = sanitizeErrorMessage(error);
-      if (log) log.error("IMAGE", `${provider} response read error: ${message}`);
-      return {
-        ok: false as const,
-        error: {
-          provider,
-          model,
-          status: 502,
-          startTime,
-          error: `Image provider response interrupted: ${message}`,
-          requestBody: requestBodyForLog,
-          path: logPath,
-          submissionState: "ambiguous" as const,
-        },
-      };
-    }
     const items = extractImageGenerationCalls(rawSSE);
     if (items.length === 0) {
       return {
@@ -2941,32 +2941,17 @@ async function handleCodexImageGeneration({
     Array.from({ length: requestedCount }, () => fetchOneImage())
   );
 
-  const failures = imageResults.filter((result) => result.ok === false);
-  if (failures.length > 0) {
-    // All fan-out children have settled. Never replay a batch after a partial
-    // success or an interrupted submission, even if its first failure was 401.
-    const ambiguous =
-      failures.length !== imageResults.length ||
-      failures.some((result) => result.error.submissionState === "ambiguous");
-    const failure =
-      failures.find((result) => result.error.status !== 401 && !result.error.retryable) ||
-      failures[0];
-    return saveImageErrorResult({
-      ...failure.error,
-      ...(ambiguous ? { retryable: false, submissionState: "ambiguous" as const } : {}),
-    });
-  }
+  const failure = selectHostedImageBatchFailure(imageResults);
+  if (failure) return saveImageErrorResult(failure);
 
-  const collected: Array<{ b64_json: string; revised_prompt?: string }> = [];
-  for (const imageResult of imageResults) {
-    if (imageResult.ok === false) continue;
-    for (const item of imageResult.items) {
-      collected.push({
-        b64_json: item.b64,
-        ...(item.revisedPrompt ? { revised_prompt: item.revisedPrompt } : {}),
-      });
-    }
-  }
+  const collected = imageResults.flatMap((result) =>
+    result.ok === false
+      ? []
+      : result.items.map((item) => ({
+          b64_json: item.b64,
+          ...(item.revisedPrompt ? { revised_prompt: item.revisedPrompt } : {}),
+        }))
+  );
 
   // OpenAI returns b64_json for the gpt-image-* family and reserves `url` for
   // fetchable HTTPS links, so clients that omit response_format (Codex CLI's
@@ -3021,6 +3006,25 @@ async function handleCodexImageGeneration({
     telemetry: quotaTelemetry ? { codexQuota: quotaTelemetry } : null,
     path: logPath,
   });
+}
+
+type HostedImageFailure = Parameters<typeof saveImageErrorResult>[0];
+
+/** A paid fan-out can rotate accounts only when every child was rejected. */
+function selectHostedImageBatchFailure(
+  results: ReadonlyArray<{ ok: true } | { ok: false; error: HostedImageFailure }>
+): HostedImageFailure | undefined {
+  const failures = results.filter((result) => result.ok === false);
+  if (failures.length === 0) return undefined;
+  const ambiguous =
+    failures.length !== results.length ||
+    failures.some((result) => result.error.submissionState === "ambiguous");
+  const failure =
+    failures.find((result) => result.error.status !== 401 && !result.error.retryable) ||
+    failures[0];
+  return ambiguous
+    ? { ...failure.error, retryable: false, submissionState: "ambiguous" }
+    : failure.error;
 }
 
 type CodexImageSubmissionState = "ambiguous" | "definitive-failure";

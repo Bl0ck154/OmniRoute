@@ -281,10 +281,11 @@ test("v1 image generation route serves codex/gpt-image-2.5-flare from the Images
   const calls: Captured[] = [];
   captureFetch(calls);
 
+  const apiKey = await apiKeysDb.createApiKey("image-route-test", "image-test");
   const response = await imageRoute.POST(
     new Request("http://localhost/api/v1/images/generations", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey.key}` },
       body: JSON.stringify({ model: "codex/gpt-image-2.5-flare", prompt: "a ceramic teacup" }),
     })
   );
@@ -556,10 +557,11 @@ test("v1 image generation route serves codex/gpt-image-2.5-sunburst from the Ima
   const calls: Captured[] = [];
   captureFetch(calls);
 
+  const apiKey = await apiKeysDb.createApiKey("image-route-test", "image-test");
   const response = await imageRoute.POST(
     new Request("http://localhost/api/v1/images/generations", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey.key}` },
       body: JSON.stringify({ model: "codex/gpt-image-2.5-sunburst", prompt: "a ceramic teacup" }),
     })
   );
@@ -647,4 +649,29 @@ test("Codex dedicated image fan-out does not replay a successful sibling after a
     assert.equal(result.submissionState, "ambiguous");
     assert.notEqual(result.retryable, true);
   }
+});
+
+test("Codex image fan-out retains quota rejection evidence after an earlier reset expires", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const calls: Captured[] = [];
+  globalThis.fetch = async (url, options: RequestInit = {}) => {
+    calls.push({
+      url: String(url),
+      headers: options.headers as Record<string, string>,
+      body: JSON.parse(String(options.body || "{}")),
+    });
+    if (calls.length === 1) return imageQuotaError({ resets_in_seconds: 10 });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    now += 20_000;
+    return imageQuotaError({ resets_in_seconds: 60 });
+  };
+  const result = await handleImageGeneration({
+    body: { model: "codex/gpt-image-2", prompt: "kitten", n: 2 },
+    credentials: { accessToken: "codex-token", connectionId: "codex-batch" },
+    log: null,
+  });
+  assert.equal(result.status, 429);
+  assert.equal(result.retryable, true);
+  assert.equal(calls.length, 2);
 });
