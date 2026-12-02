@@ -117,6 +117,9 @@ jobs:
           tests/unit/responses-readable-compaction.test.ts
           tests/unit/cline-force-stream.test.ts
           tests/unit/image-generation-handler.test.ts
+          tests/unit/codex-images-dedicated-endpoint.test.ts
+          tests/unit/image-credential-retry-429.test.ts
+          tests/unit/codex-gpt61-sol-backport.test.ts
           tests/unit/codex-free-plan-image-generation.test.ts
           tests/unit/codexBulkImport.test.ts
           tests/unit/db-read-cache.test.ts
