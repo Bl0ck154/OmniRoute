@@ -100,6 +100,15 @@ jobs:
           tests/unit/breaker-network-error-guard.test.ts
           tests/unit/buffered-responses-failure.test.ts
           tests/unit/codex-overload-scope.test.ts
+          tests/unit/codex-same-account-transport-retry-9708.test.ts
+          tests/unit/chat-admission-shared-runtime.test.ts
+          tests/unit/chat-admission-atomic-handoff.test.ts
+          tests/unit/chat-admission-shed-diagnostics.test.ts
+          tests/unit/chat-admission-visibility-11244.test.ts
+          tests/unit/per-connection-admission-9654.test.ts
+          tests/unit/chat-ingest-budget-growth.test.ts
+          tests/unit/admission-ingest-budget.test.ts
+          tests/unit/chat-admission-healthy-headroom-10437.test.ts
           tests/unit/codex-quota-owner-cache.test.ts
           tests/unit/codex-credential-binding.test.ts
           tests/unit/codex-refresh-token-identity.test.ts
