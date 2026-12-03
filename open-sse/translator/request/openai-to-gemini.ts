@@ -106,7 +106,10 @@ type GeminiRequest = {
     functionDeclarations?: GeminiFunctionDeclaration[];
     googleSearch?: Record<string, unknown>;
   }>;
-  toolConfig?: { functionCallingConfig: GeminiFunctionCallingConfig };
+  toolConfig?: {
+    functionCallingConfig: GeminiFunctionCallingConfig;
+    includeServerSideToolInvocations?: boolean;
+  };
   cachedContent?: string;
   _toolNameMap?: Map<string, string>;
 };
@@ -890,11 +893,25 @@ export function openaiToGeminiRequest(
     credentials && typeof credentials["_signatureNamespace"] === "string"
       ? credentials["_signatureNamespace"]
       : null;
-  return openaiToGeminiBase(model, body, stream, {
+  const result = openaiToGeminiBase(model, body, stream, {
     signatureNamespace,
     signaturelessToolCallMode: options.signaturelessToolCallMode,
     stripFunctionCallId: isVertexGeminiProvider(credentials?._provider),
   });
+  // The public Gemini 3.5 GenerateContent API requires this opt-in when
+  // native grounding and function declarations appear together. Keep the
+  // Cloud Code/Antigravity and Vertex wire contracts unchanged.
+  const modelId = model.split("/").pop() ?? model;
+  if (
+    !isVertexGeminiProvider(credentials?._provider) &&
+    /^gemini-3\.5(?:-|$)/.test(modelId) &&
+    result.toolConfig &&
+    result.tools?.some((tool) => tool.googleSearch !== undefined) &&
+    result.tools.some((tool) => (tool.functionDeclarations?.length ?? 0) > 0)
+  ) {
+    result.toolConfig.includeServerSideToolInvocations = true;
+  }
+  return result;
 }
 
 // OpenAI -> Cloud Code Gemini payload used by Antigravity.

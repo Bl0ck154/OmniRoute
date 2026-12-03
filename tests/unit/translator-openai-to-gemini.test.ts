@@ -1441,6 +1441,24 @@ test("OpenAI -> Gemini (plain) still promotes google_search to native grounding 
   assert.deepEqual(decls.map((fn) => fn.name).sort(), ["google_search", "weather"]);
 });
 
+test("public Gemini 3.5 opts into mixed native search and function calling", () => {
+  const body = {
+    messages: [{ role: "user", content: "Search and report" }],
+    tools: [
+      { type: "function", function: { name: "google_search" } },
+      { type: "function", function: { name: "report", parameters: { type: "object", properties: {} } } },
+    ],
+  };
+  const mixed = openaiToGeminiRequest("gemini-3.5-flash-lite", body, false);
+  assert.equal(mixed.toolConfig?.includeServerSideToolInvocations, true);
+  assert.ok(mixed.tools?.some((tool) => tool.googleSearch !== undefined));
+  assert.ok(mixed.tools?.some((tool) => tool.functionDeclarations?.some((fn) => fn.name === "report")));
+  const customOnly = openaiToGeminiRequest("gemini-3.5-flash-lite", { ...body, tools: body.tools.slice(1) }, false);
+  assert.equal(customOnly.toolConfig?.includeServerSideToolInvocations, undefined);
+  const cloudCode = openaiToCloudCodeGeminiRequest("gemini-3.5-flash-lite", body, false);
+  assert.equal(cloudCode.toolConfig?.includeServerSideToolInvocations, undefined);
+});
+
 // Same regression through the base Cloud Code translator (no envelope): the mixed
 // request must carry both declarations and no native grounding entry.
 test("OpenAI -> Cloud Code Gemini keeps mixed google_search declaration without native grounding", () => {
