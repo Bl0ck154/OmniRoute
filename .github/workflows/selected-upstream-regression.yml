@@ -41,6 +41,9 @@ jobs:
             --import ./tests/_setup/isolateDataDir.ts \
             --test --test-force-exit --test-concurrency=2 \
             tests/unit/gemini-decisions.test.ts \
+            tests/unit/translator-openai-to-gemini.test.ts \
+            tests/unit/gemini-429-retry-hint-skips-intra-retry.test.ts \
+            tests/unit/guardrails/visionBridgeRouter.test.ts \
             tests/unit/decisions-route-18838.test.ts \
             tests/unit/openai-decisions-native-18838.test.ts \
             tests/unit/stream-retained-bytes-budget.test.ts \

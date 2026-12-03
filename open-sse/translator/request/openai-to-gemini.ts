@@ -106,7 +106,10 @@ type GeminiRequest = {
     functionDeclarations?: GeminiFunctionDeclaration[];
     googleSearch?: Record<string, unknown>;
   }>;
-  toolConfig?: { functionCallingConfig: GeminiFunctionCallingConfig };
+  toolConfig?: {
+    functionCallingConfig: GeminiFunctionCallingConfig;
+    includeServerSideToolInvocations?: boolean;
+  };
   cachedContent?: string;
   _toolNameMap?: Map<string, string>;
 };
@@ -890,11 +893,43 @@ export function openaiToGeminiRequest(
     credentials && typeof credentials["_signatureNamespace"] === "string"
       ? credentials["_signatureNamespace"]
       : null;
-  return openaiToGeminiBase(model, body, stream, {
+  const result = openaiToGeminiBase(model, body, stream, {
     signatureNamespace,
     signaturelessToolCallMode: options.signaturelessToolCallMode,
     stripFunctionCallId: isVertexGeminiProvider(credentials?._provider),
   });
+  // The public Gemini 3.5 GenerateContent API requires this opt-in when
+  // native grounding and function declarations appear together. Keep the
+  // Cloud Code/Antigravity and Vertex wire contracts unchanged.
+  const modelId = model.split("/").pop() ?? model;
+  if (
+    !isVertexGeminiProvider(credentials?._provider) &&
+    /^gemini-3\.5(?:-|$)/.test(modelId) &&
+    result.toolConfig &&
+    result.tools?.some((tool) => tool.googleSearch !== undefined)
+  ) {
+    // Clients such as Oscar use the OpenAI-shaped google_search declaration
+    // as a marker for native grounding, not a client-executed function.
+    // With automatic tool selection, retain the native tool exactly once.
+    // Explicitly forced client-side calls keep their existing contract.
+    if (result.toolConfig.functionCallingConfig.mode === "VALIDATED") {
+      result.tools = result.tools
+        .map((tool) => {
+          if (!tool.functionDeclarations) return tool;
+          const functionDeclarations = tool.functionDeclarations.filter(
+            (fn) => fn.name !== "google_search" && fn.name !== "googleSearch"
+          );
+          return { ...tool, functionDeclarations };
+        })
+        .filter((tool) => !tool.functionDeclarations || tool.functionDeclarations.length > 0);
+    }
+    if (result.tools.some((tool) => (tool.functionDeclarations?.length ?? 0) > 0)) {
+      result.toolConfig.includeServerSideToolInvocations = true;
+    } else {
+      delete result.toolConfig;
+    }
+  }
+  return result;
 }
 
 // OpenAI -> Cloud Code Gemini payload used by Antigravity.

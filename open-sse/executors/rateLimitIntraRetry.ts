@@ -44,7 +44,17 @@ export async function readRateLimitRetryHintMs(response: Response): Promise<numb
  * the same-account retry should be skipped and the response handed back to the
  * caller (account rotation / model lockout honors the hint from there).
  */
-export async function shouldSkipIntraRetryFor429(response: Response): Promise<boolean> {
+export async function shouldSkipIntraRetryFor429(
+  response: Response,
+  provider?: string
+): Promise<boolean> {
   const hintMs = await readRateLimitRetryHintMs(response);
-  return hintMs !== null && hintMs > INTRA_RETRY_MAX_HINT_MS;
+  if (hintMs !== null) return hintMs > INTRA_RETRY_MAX_HINT_MS;
+  if (provider !== "gemini") return false;
+
+  // A direct Google RESOURCE_EXHAUSTED response with no retry hint is not
+  // evidence that the same key will recover in two seconds. Let account/model
+  // fallback handle it instead of amplifying a quota failure threefold.
+  const text = await readErrorBodyText(response.clone()).catch(() => "");
+  return /RESOURCE_EXHAUSTED|resource has been exhausted/i.test(text);
 }
