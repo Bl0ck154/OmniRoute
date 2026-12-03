@@ -1446,14 +1446,38 @@ test("public Gemini 3.5 opts into mixed native search and function calling", () 
     messages: [{ role: "user", content: "Search and report" }],
     tools: [
       { type: "function", function: { name: "google_search" } },
-      { type: "function", function: { name: "report", parameters: { type: "object", properties: {} } } },
+      {
+        type: "function",
+        function: { name: "report", parameters: { type: "object", properties: {} } },
+      },
     ],
   };
   const mixed = openaiToGeminiRequest("gemini-3.5-flash-lite", body, false);
   assert.equal(mixed.toolConfig?.includeServerSideToolInvocations, true);
   assert.ok(mixed.tools?.some((tool) => tool.googleSearch !== undefined));
-  assert.ok(mixed.tools?.some((tool) => tool.functionDeclarations?.some((fn) => fn.name === "report")));
-  const customOnly = openaiToGeminiRequest("gemini-3.5-flash-lite", { ...body, tools: body.tools.slice(1) }, false);
+  assert.deepEqual(
+    mixed.tools?.flatMap((tool) => tool.functionDeclarations?.map((fn) => fn.name) ?? []),
+    ["report"]
+  );
+  const nativeOnly = openaiToGeminiRequest(
+    "gemini-3.5-flash-lite",
+    { ...body, tools: body.tools.slice(0, 1) },
+    false
+  );
+  assert.deepEqual(nativeOnly.tools, [{ googleSearch: {} }]);
+  assert.equal(nativeOnly.toolConfig, undefined);
+  const forced = openaiToGeminiRequest(
+    "gemini-3.5-flash-lite",
+    { ...body, tool_choice: { type: "function", function: { name: "google_search" } } },
+    false
+  );
+  assert.deepEqual(forced.toolConfig?.functionCallingConfig.allowedFunctionNames, ["google_search"]);
+  assert.ok(forced.tools?.some((tool) => tool.functionDeclarations?.some((fn) => fn.name === "google_search")));
+  const customOnly = openaiToGeminiRequest(
+    "gemini-3.5-flash-lite",
+    { ...body, tools: body.tools.slice(1) },
+    false
+  );
   assert.equal(customOnly.toolConfig?.includeServerSideToolInvocations, undefined);
   const cloudCode = openaiToCloudCodeGeminiRequest("gemini-3.5-flash-lite", body, false);
   assert.equal(cloudCode.toolConfig?.includeServerSideToolInvocations, undefined);

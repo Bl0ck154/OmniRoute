@@ -906,10 +906,28 @@ export function openaiToGeminiRequest(
     !isVertexGeminiProvider(credentials?._provider) &&
     /^gemini-3\.5(?:-|$)/.test(modelId) &&
     result.toolConfig &&
-    result.tools?.some((tool) => tool.googleSearch !== undefined) &&
-    result.tools.some((tool) => (tool.functionDeclarations?.length ?? 0) > 0)
+    result.tools?.some((tool) => tool.googleSearch !== undefined)
   ) {
-    result.toolConfig.includeServerSideToolInvocations = true;
+    // Clients such as Oscar use the OpenAI-shaped google_search declaration
+    // as a marker for native grounding, not a client-executed function.
+    // With automatic tool selection, retain the native tool exactly once.
+    // Explicitly forced client-side calls keep their existing contract.
+    if (result.toolConfig.functionCallingConfig.mode === "VALIDATED") {
+      result.tools = result.tools
+        .map((tool) => {
+          if (!tool.functionDeclarations) return tool;
+          const functionDeclarations = tool.functionDeclarations.filter(
+            (fn) => fn.name !== "google_search" && fn.name !== "googleSearch"
+          );
+          return { ...tool, functionDeclarations };
+        })
+        .filter((tool) => !tool.functionDeclarations || tool.functionDeclarations.length > 0);
+    }
+    if (result.tools.some((tool) => (tool.functionDeclarations?.length ?? 0) > 0)) {
+      result.toolConfig.includeServerSideToolInvocations = true;
+    } else {
+      delete result.toolConfig;
+    }
   }
   return result;
 }
