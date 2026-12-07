@@ -99,6 +99,22 @@ function buildErrorRecord(source: JsonRecord, fallbackMessage: string): JsonReco
     if (safe !== undefined) record[field] = safe;
   }
 
+  const moderation = source.moderation_details;
+  if (moderation && typeof moderation === "object" && !Array.isArray(moderation)) {
+    const details = moderation as JsonRecord;
+    const stage = details.moderation_stage;
+    if (stage === "input" || stage === "output") {
+      const categories = Array.isArray(details.categories)
+        ? (sanitizeUpstreamDetails(details.categories) as unknown[]).filter(
+            (category): category is string => typeof category === "string" && !!category
+          )
+        : undefined;
+      record.moderation_details = {
+        moderation_stage: stage,
+        ...(categories ? { categories } : {}),
+      };
+    }
+  }
   return record;
 }
 
