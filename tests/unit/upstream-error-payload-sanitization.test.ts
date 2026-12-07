@@ -235,3 +235,30 @@ test("#15159: every branch is disclosure-free for the audit's hostile envelope",
     assertNoDisclosures(toJsonErrorPayload(input, "fallback"), label);
   }
 });
+
+
+test("preserves structured moderation outcome without forwarding unrelated details", () => {
+  for (const stage of ["input", "output"]) {
+    const input = { error: { message: "Request rejected", code: "content_policy_violation",
+      moderation_details: { moderation_stage: stage, categories: ["other"],
+        token: HOSTILE_SECRET, internal_path: HOSTILE_PATH } } };
+    for (const source of [input, JSON.stringify(input)]) {
+      const payload = toJsonErrorPayload(source);
+      assert.deepEqual((payload.error as Record<string, unknown>).moderation_details,
+        { moderation_stage: stage, categories: ["other"] });
+      assertNoDisclosures(payload, "moderation details");
+    }
+  }
+});
+
+test("does not infer a moderation stage from malformed fields", () => {
+  const payload = toJsonErrorPayload({ error: { message: "Request rejected",
+    moderation_details: { moderation_stage: "unrecognized", categories: ["other"] } } });
+  assert.equal(Object.hasOwn(payload.error, "moderation_details"), false);
+});
+
+test("moderation category strings pass through the existing sanitizer", () => {
+  const payload = toJsonErrorPayload({ error: { message: "Request rejected",
+    moderation_details: { moderation_stage: "output", categories: [`api_key=${HOSTILE_SECRET}`, HOSTILE_PATH] } } });
+  assertNoDisclosures(payload, "moderation categories");
+});
