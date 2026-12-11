@@ -387,9 +387,8 @@ test("Codex Images records a relative reset while avoiding retries of partially 
     log: null,
   });
 
-  assert.equal(result.status, 429);
-  assert.equal(result.retryable, undefined);
-  assert.equal(result.submissionState, "ambiguous");
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.data, [{ b64_json: "aW1hZ2U=" }]);
   assert.equal(calls.length, 2);
   assert.equal(
     getModelLockoutInfo("codex", credentials.connectionId, "gpt-image-2")?.remainingMs,
@@ -645,9 +644,8 @@ test("Codex dedicated image fan-out does not replay a successful sibling after a
       log: null,
     });
     assert.equal(calls.length, 2);
-    assert.equal(result.status, 401);
-    assert.equal(result.submissionState, "ambiguous");
-    assert.notEqual(result.retryable, true);
+    assert.equal(result.success, true);
+    assert.deepEqual(result.data.data, [{ b64_json: "aW1hZ2U=" }]);
   }
 });
 
@@ -673,5 +671,94 @@ test("Codex image fan-out retains quota rejection evidence after an earlier rese
   });
   assert.equal(result.status, 429);
   assert.equal(result.retryable, true);
+  assert.equal(calls.length, 2);
+});
+
+test("Codex image routes preserve each successful slot in a partially failed batch (#22696)", async () => {
+  for (const edit of [false, true]) {
+    for (const failedIndex of [0, 1, 2]) {
+      await resetStorage();
+      for (const priority of [1, 2]) {
+        await providersDb.createProviderConnection({
+          provider: "codex",
+          authType: "apikey",
+          name: `partial-image-${priority}`,
+          apiKey: `partial-image-${priority}`,
+          priority,
+          isActive: true,
+          testStatus: "active",
+          providerSpecificData: {},
+        });
+      }
+      const calls: Captured[] = [];
+      captureFetch(calls, () => {
+        const index = calls.length - 1;
+        if (index === failedIndex) {
+          if (failedIndex === 0) return imageQuotaError({ resets_in_seconds: 600 });
+          if (failedIndex === 1) return Response.json({ error: "Unauthorized" }, { status: 401 });
+          throw new Error("socket reset after submission");
+        }
+        return imagesResponse(Buffer.from(`image-${index}`).toString("base64"), 100 + index);
+      });
+      const payload = { model: "codex/gpt-image-2", prompt: "kitten", n: 3 };
+      const form = new FormData();
+      for (const [key, value] of Object.entries(payload)) form.set(key, String(value));
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      form.set("image", new File([png], "reference.png", { type: "image/png" }));
+      const route = edit ? imageEditRoute : imageRoute;
+      const response = await route.POST(
+        new Request(`http://localhost/api/v1/images/${edit ? "edits" : "generations"}`, {
+          method: "POST",
+          ...(edit ? { body: form } : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }),
+        })
+      );
+      const result = await response.json();
+      const slots = [0, 1, 2].filter((index) => index !== failedIndex);
+      assert.equal(response.status, 200);
+      assert.equal(calls.length, 3, "never replay the entire batch");
+      assert.ok(calls.every((call) => call.url === `${IMAGES_BASE}/${edit ? "edits" : "generations"}`));
+      assert.deepEqual(result.data, slots.map((index) => ({
+        b64_json: Buffer.from(`image-${index}`).toString("base64"),
+      })));
+      assert.equal(result.usage.output_tokens, slots.reduce((sum, index) => sum + 100 + index, 0));
+      assert.equal(result.partial_completion.requested_count, 3);
+      assert.deepEqual(result.partial_completion.successful_slots, slots);
+      assert.equal(result.partial_completion.failures.length, 1);
+      assert.equal(result.partial_completion.failures[0].index, failedIndex);
+      assert.equal(result.partial_completion.failures[0].status, [429, 401, 502][failedIndex]);
+      assert.equal(result.partial_completion.failures[0].submission_ambiguous, failedIndex === 2);
+    }
+  }
+});
+
+test("Codex all-failed batch does not replay an ambiguous submission after a 401 (#22696)", async () => {
+  for (const priority of [1, 2]) {
+    await providersDb.createProviderConnection({
+      provider: "codex",
+      authType: "apikey",
+      name: `ambiguous-image-${priority}`,
+      apiKey: `ambiguous-image-${priority}`,
+      priority,
+      isActive: true,
+      testStatus: "active",
+      providerSpecificData: {},
+    });
+  }
+  const calls: Captured[] = [];
+  captureFetch(calls, () => {
+    if (calls.length === 1) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    throw new Error("socket reset after submission");
+  });
+  const response = await imageRoute.POST(
+    new Request("http://localhost/api/v1/images/generations", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "codex/gpt-image-2", prompt: "kitten", n: 2 }),
+    })
+  );
+  assert.equal(response.status, 502);
   assert.equal(calls.length, 2);
 });

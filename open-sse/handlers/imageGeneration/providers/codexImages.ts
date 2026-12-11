@@ -286,6 +286,7 @@ export async function handleCodexImagesApi({
         error: safeError,
         retryable: response.status !== 429 && isCodexChatGptModelAccessError(response.status, raw, model),
         quotaResetAtMs: getImageQuotaResetAtMs(response.status, raw),
+        ambiguous: response.status >= 500,
       };
     }
     return readImagesResponse(raw);
@@ -295,13 +296,14 @@ export async function handleCodexImagesApi({
   const retryImageQuota = recordImageQuotaCooldown(provider, model, connectionId, outcomes);
 
   const failures = outcomes.filter(isFailure);
-  if (failures.length > 0) {
-    const ambiguousBatch = failures.length !== outcomes.length || failures.some((f) => f.ambiguous);
+  if (failures.length === outcomes.length) {
+    const ambiguousBatch = failures.some((failure) => failure.ambiguous);
     const isAccountRejection = (failure: CodexImagesFailure) =>
       !failure.ambiguous &&
       (failure.retryable || failure.status === 401 || (failure.quotaResetAtMs ?? 0) > 0);
     const safeToReplay = !ambiguousBatch && failures.every(isAccountRejection);
-    const failure = failures.find((f) => !isAccountRejection(f)) || failures[0];
+    const failure = failures.find((f) => f.ambiguous) ||
+      failures.find((f) => !isAccountRejection(f)) || failures[0];
     return saveImageErrorResult({
       provider,
       model,
@@ -316,16 +318,35 @@ export async function handleCodexImagesApi({
   }
 
   const collected: string[] = [];
+  const successfulSlots: number[] = [];
+  const failedSlots: Array<{ index: number; status: number; submission_ambiguous: boolean }> = [];
   let created: number | null = null;
   let outputFormat: string | null = null;
   let usage: unknown = undefined;
-  for (const outcome of outcomes) {
-    if (isFailure(outcome)) continue;
+  for (const [index, outcome] of outcomes.entries()) {
+    if (isFailure(outcome)) {
+      failedSlots.push({
+        index,
+        status: outcome.status,
+        submission_ambiguous: outcome.ambiguous === true,
+      });
+      continue;
+    }
     collected.push(...outcome.images);
+    successfulSlots.push(...outcome.images.map(() => index));
     created = created ?? outcome.created;
     outputFormat = outputFormat ?? outcome.outputFormat;
     usage = sumUsage(usage, outcome.usage);
   }
+  // Keep the OpenAI data array unchanged; on partial success, map each returned
+  // image to its zero-based request slot and report failures separately.
+  const partialCompletion = failedSlots.length
+    ? {
+        requested_count: requestedCount,
+        successful_slots: successfulSlots,
+        failures: failedSlots,
+      }
+    : undefined;
 
   // Same envelope rules as the hosted-tool path (#12268): bytes in b64_json unless the
   // caller explicitly asked for `url`, in which case a data: URI is returned.
@@ -340,7 +361,11 @@ export async function handleCodexImagesApi({
     model,
     startTime,
     requestBody: requestBodyForLog,
-    responseBody: { images_count: images.length, ...(usage ? { usage } : {}) },
+    responseBody: {
+      images_count: images.length,
+      ...(usage ? { usage } : {}),
+      ...(partialCompletion ? { partial_completion: partialCompletion } : {}),
+    },
     created,
     images,
     path: logPath,
@@ -348,5 +373,8 @@ export async function handleCodexImagesApi({
   // The Images routes report token usage in the OpenAI gpt-image-* `usage` shape; pass it
   // through so callers (and future usage accounting) see what the image actually cost.
   if (usage) (result.data as Record<string, unknown>).usage = usage;
+  if (partialCompletion) {
+    (result.data as Record<string, unknown>).partial_completion = partialCompletion;
+  }
   return result;
 }
