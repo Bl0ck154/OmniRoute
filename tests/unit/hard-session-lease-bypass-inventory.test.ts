@@ -84,7 +84,7 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     "src/app/api/v1/classify/route.ts": 1,
     // Gemini Decision 1 uses the same API-key-scoped quota-preflight credential
     // resolver as classify/systemone; managed leases remain fenced (class B).
-    "src/app/api/v1/decisions/route.ts": 1,
+    "src/app/api/v1/_shared/geminiDecisionsRoute.ts": 1,
     // v3.8.51 #11754: the second resolveImageRouteModel() call (a duplicate
     // of the retirement-check one hoisted before enforceApiKeyPolicy) was
     // removed as dead redundant code, 6->5. #12653 added combo target
@@ -301,7 +301,7 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     "src/app/api/usage/utilization/route.ts": 1,
     // Decision 1 lists Gemini connection siblings to exclude exhausted projects;
     // the actual model selection is separately quota/allowlist fenced (class C).
-    "src/app/api/v1/decisions/route.ts": 1,
+    "src/app/api/v1/_shared/geminiDecisionsRoute.ts": 1,
     "src/app/api/v1beta/models/route.ts": 1,
     "src/instrumentation-node.ts": 1,
     "src/lib/a2a/skills/providerDiscovery.ts": 1,

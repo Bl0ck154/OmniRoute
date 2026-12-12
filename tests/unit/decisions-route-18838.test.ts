@@ -155,24 +155,6 @@ test("route: malformed JSON, schema failures, unknown models and oversized bodie
   assert.equal(auth.length, 0);
 });
 
-test("combined Decisions endpoint preserves provider-specific key scope and the OpenAI size limit", async () => {
-  const key = await apiKeysDb.createApiKey("combined-decisions-restricted", "machine-18838", [], {
-    allowedModels: ["typesafe/*"],
-  });
-  apiKeysDb.clearApiKeyCaches();
-  const geminiBody = {
-    model: "gemini/gemini-decision-1",
-    input: "Synthetic test input",
-    questions: { check: { type: "noul", instructions: "Is this a test?" } },
-  };
-  for (const body of [geminiBody, VALID_BODY]) {
-    const response = await decisionsRoute.POST(postRequest(body, key.key));
-    assert.ok([401, 403].includes(response.status), `unexpected status ${response.status}`);
-  }
-  const oversized = postRequest({ ...VALID_BODY, input: "x".repeat(4 * 1024 * 1024) }, key.key);
-  assert.equal((await decisionsRoute.POST(oversized)).status, 413);
-});
-
 test("route module exports OPTIONS with CORS methods and a POST handler", async () => {
   const options = decisionsRoute.OPTIONS();
   assert.match(options.headers.get("Access-Control-Allow-Methods") ?? "", /POST/);
@@ -243,14 +225,16 @@ test("GET /v1/systemone/models answers a list envelope and honours the endpoint 
   const catalogKey = await apiKeysDb.createApiKey("catalog-decisions", "machine-18838");
   await apiKeysDb.updateApiKeyPermissions(catalogKey.id, { allowedEndpoints: ["decisions"] });
   apiKeysDb.clearApiKeyCaches();
-  const listing = await modelsRoute.GET(new Request("http://localhost/v1/systemone/models", {
-    headers: { Authorization: `Bearer ${catalogKey.key}` },
-  }));
+  const listing = await modelsRoute.GET(
+    new Request("http://localhost/v1/systemone/models", {
+      headers: { Authorization: `Bearer ${catalogKey.key}` },
+    })
+  );
   assert.ok([200, 503].includes(listing.status), `status ${listing.status}`);
   const payload = (await listing.json()) as { object?: string; data?: { api_format?: string }[] };
   assert.equal(payload.object, "list");
   for (const row of payload.data ?? []) {
-    assert.ok(["systemone", "decisions"].includes(String(row.api_format)));
+    assert.ok(["systemone", "decisions", "gemini-decisions"].includes(String(row.api_format)));
   }
 
   const chatOnly = await apiKeysDb.createApiKey("catalog-chat-only", "machine-18838");
@@ -262,4 +246,108 @@ test("GET /v1/systemone/models answers a list envelope and honours the endpoint 
     })
   );
   assert.equal(refused.status, 403);
+});
+
+test("Gemini aliases use the native Gemini workflow, never the OpenAI transport", async () => {
+  const key = await apiKeysDb.createApiKey("gemini-native-decisions", "machine-18838");
+  apiKeysDb.clearApiKeyCaches();
+  const geminiCalls: string[] = [];
+  let openAiCalls = 0;
+  const handlers = createDecisionsRouteHandlers({
+    transport: async () => {
+      openAiCalls++;
+      return Response.json(ANSWER);
+    },
+    geminiWorkflow: async (body) => {
+      geminiCalls.push(body.model);
+      return Response.json({ answers: { refund: { type: "noul", noul: 0.8 } } });
+    },
+  });
+  const geminiBody = {
+    model: "gemini/gemini-decision-1",
+    input: "A customer asks for a refund",
+    questions: { refund: { type: "noul", instructions: "Is a refund due?" } },
+  };
+  for (const model of ["gemini/gemini-decision-1", "gemini-decision-1"]) {
+    assert.equal((await handlers.POST(postRequest({ ...geminiBody, model }, key.key))).status, 200);
+  }
+  assert.deepEqual(geminiCalls, ["gemini/gemini-decision-1", "gemini-decision-1"]);
+  assert.equal(openAiCalls, 0);
+  assert.equal((await handlers.POST(postRequest({
+    ...geminiBody, questions: VALID_BODY.questions,
+  }, key.key))).status, 400);
+  assert.equal((await handlers.POST(postRequest({
+    ...VALID_BODY, questions: geminiBody.questions,
+  }, key.key))).status, 400);
+  assert.equal(geminiCalls.length, 2);
+  assert.equal(openAiCalls, 0);
+});
+
+test("Gemini route enforces canonical model and endpoint restrictions", async () => {
+  const modelRestricted = await apiKeysDb.createApiKey("gemini-denied-model", "machine-18838", [], {
+    allowedModels: ["openai/*"],
+  });
+  const endpointRestricted = await apiKeysDb.createApiKey("gemini-denied-endpoint", "machine-18838");
+  await apiKeysDb.updateApiKeyPermissions(endpointRestricted.id, { allowedEndpoints: ["chat"] });
+  apiKeysDb.clearApiKeyCaches();
+  let calls = 0;
+  const handlers = createDecisionsRouteHandlers({
+    geminiWorkflow: async () => {
+      calls++;
+      return Response.json({});
+    },
+  });
+  for (const model of ["gemini/gemini-decision-1", "gemini-decision-1"]) {
+    const body = {
+      model, input: "Test", questions: { one: { type: "noul", instructions: "Check" } },
+    };
+    assert.ok([401, 403].includes((await handlers.POST(postRequest(body, modelRestricted.key))).status));
+    assert.equal((await handlers.POST(postRequest(body, endpointRestricted.key))).status, 403);
+  }
+  assert.equal(calls, 0);
+});
+
+test("OpenAI retains its 4 MiB actual body cap without Content-Length", async () => {
+  const key = await apiKeysDb.createApiKey("decisions-size-limit", "machine-18838");
+  apiKeysDb.clearApiKeyCaches();
+  const { auth, handlers } = fakeUpstream();
+  const request = postRequest({ ...VALID_BODY, input: "x".repeat(4 * 1024 * 1024) }, key.key);
+  assert.equal(request.headers.get("content-length"), null);
+  assert.equal((await handlers.POST(request)).status, 413);
+  assert.equal(auth.length, 0);
+});
+
+test("decision catalogs distinguish Gemini, OpenAI and System One wire formats", () => {
+  const rows = [
+    { id: "gemini/gemini-decision-1", owned_by: "gemini", type: "decisions" },
+    { id: "gemini-decision-1", owned_by: "gemini", type: "decisions" },
+    { id: "openai/gpt-6-luna", owned_by: "openai", type: "decisions" },
+    { id: "typesafe/jev-latest", owned_by: "typesafe", type: "decisions" },
+  ];
+  assert.deepEqual(catalog.buildDecisionCatalogRows(rows).map(row => [row.id, row.api_format]), [
+    ["gemini/gemini-decision-1", "gemini-decisions"],
+    ["openai/gpt-6-luna", "decisions"],
+    ["typesafe/jev-latest", "systemone"],
+  ]);
+  assert.deepEqual(catalog.buildDecisionCatalogRows(rows, true).map(row => row.id), [
+    "gemini/gemini-decision-1", "openai/gpt-6-luna",
+  ]);
+});
+
+test("combined Decisions endpoint preserves provider-specific key scope and the OpenAI size limit", async () => {
+  const key = await apiKeysDb.createApiKey("combined-decisions-restricted", "machine-18838", [], {
+    allowedModels: ["typesafe/*"],
+  });
+  apiKeysDb.clearApiKeyCaches();
+  const geminiBody = {
+    model: "gemini/gemini-decision-1",
+    input: "Synthetic test input",
+    questions: { check: { type: "noul", instructions: "Is this a test?" } },
+  };
+  for (const body of [geminiBody, VALID_BODY]) {
+    const response = await decisionsRoute.POST(postRequest(body, key.key));
+    assert.ok([401, 403].includes(response.status), `unexpected status ${response.status}`);
+  }
+  const oversized = postRequest({ ...VALID_BODY, input: "x".repeat(4 * 1024 * 1024) }, key.key);
+  assert.equal((await decisionsRoute.POST(oversized)).status, 413);
 });
