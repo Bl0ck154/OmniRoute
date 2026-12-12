@@ -16,7 +16,7 @@ for (const family of ["opus", "sonnet"] as const) {
       for (const catalog of [ANTIGRAVITY_SHARED_MODELS, ANTIGRAVITY_PUBLIC_MODELS, AGY_PUBLIC_MODELS]) {
         const found = catalog.find((entry) => entry.id === model);
         assert.ok(found, `${model} missing from surface catalog`);
-        assert.equal(found.contextLength, 1048576);
+        assert.equal(found.contextLength, 1000000);
         assert.equal(found.maxOutputTokens, 128000);
       }
       assert.equal(resolveAntigravityModelId(model), model);
