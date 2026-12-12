@@ -181,10 +181,10 @@ test("getBestVisionModel — selects a credentialed candidate over an uncredenti
 test("getBestVisionModel — excludes static models missing from an authoritative live catalog", async () => {
   const model = await getBestVisionModel(
     {},
-    authoritativeCatalogDeps("gemini", () => ["gemini-2.5-flash"])
+    authoritativeCatalogDeps("gemini", () => ["gemini-3.5-flash-lite"])
   );
 
-  assert.equal(model, "gemini/gemini-2.5-flash");
+  assert.equal(model, "gemini/gemini-3.5-flash-lite");
 });
 
 test("getBestVisionModel — revalidates a cached model against the current live catalog", async () => {
@@ -193,8 +193,8 @@ test("getBestVisionModel — revalidates a cached model against the current live
 
   assert.equal(await getBestVisionModel({}, deps), "gemini/gemini-3.7-flash");
 
-  liveModelIds = ["gemini-2.5-flash"];
-  assert.equal(await getBestVisionModel({}, deps), "gemini/gemini-2.5-flash");
+  liveModelIds = ["gemini-3.5-flash-lite"];
+  assert.equal(await getBestVisionModel({}, deps), "gemini/gemini-3.5-flash-lite");
 });
 
 test("getBestVisionModel — accepts a registry model whose liveCatalogIds match upstream", async () => {
@@ -263,6 +263,17 @@ test("getFallbackModels — excludes fallbacks missing from an authoritative liv
   );
 
   assert.deepEqual(fallbacks, ["gemini/gemini-2.5-pro"]);
+});
+
+test("automatic vision selection and fallback skip legacy direct Gemini Flash models", async () => {
+  const oldModels = ["gemini-2.5-flash", "gemini-3-flash-preview", "gemini-3.1-flash-lite"];
+  const deps = authoritativeCatalogDeps("gemini", () => [...oldModels, "gemini-3.5-flash-lite"]);
+  assert.equal(await getBestVisionModel({}, deps), "gemini/gemini-3.5-flash-lite");
+  assert.deepEqual(await getFallbackModels("gemini/gemini-3.5-flash-lite", {}, deps), []);
+  const legacyOnly = authoritativeCatalogDeps("gemini", () => oldModels);
+  clearSelectionCache();
+  assert.equal(await getBestVisionModel({}, legacyOnly), null);
+  assert.equal(await getBestVisionModel({ fixedModel: "gemini/gemini-3.1-flash-lite" }, legacyOnly), "gemini/gemini-3.1-flash-lite");
 });
 
 test("getFallbackModels — keeps registered effort variants backed by a live base model", async () => {
