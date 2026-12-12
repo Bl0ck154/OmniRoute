@@ -12,9 +12,14 @@ export type GeminiGenerationConfig = {
   maxOutputTokens?: unknown;
   thinkingConfig?: {
     thinkingBudget?: number;
-    thinkingLevel?: "minimal" | "low" | "medium" | "high";
-    // Gemini 3.8+ thinkingLevel requests omit this unless explicitly requested.
     includeThoughts?: boolean;
+    /**
+     * Gemini 3.x native thinking control (string enum low|medium|high).
+     * `thinkingBudget` is deprecated on 3.x models — when an operator payload
+     * override (or the request itself) supplies `thinkingLevel`, the numeric
+     * `thinkingBudget` is dropped so the upstream receives only the native field.
+     */
+    thinkingLevel?: string;
   };
   responseMimeType?: string;
   responseSchema?: unknown;
@@ -189,7 +194,7 @@ function isFunctionResponsePart(part: GeminiPart): boolean {
   return !!part && typeof part === "object" && "functionResponse" in part;
 }
 
-function moveFunctionResponsesLast(parts: GeminiPart[]): GeminiPart[] {
+export function moveFunctionResponsesLast(parts: GeminiPart[]): GeminiPart[] {
   const others: GeminiPart[] = [];
   const responses: GeminiPart[] = [];
   for (const part of parts) {

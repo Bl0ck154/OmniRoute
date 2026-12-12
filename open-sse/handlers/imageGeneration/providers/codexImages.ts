@@ -284,9 +284,9 @@ export async function handleCodexImagesApi({
         ok: false,
         status: response.status,
         error: safeError,
-        // Dedicated Images 429s require a confirmed quota reset before rotation.
         retryable: response.status !== 429 && isCodexChatGptModelAccessError(response.status, raw, model),
         quotaResetAtMs: getImageQuotaResetAtMs(response.status, raw),
+        ambiguous: response.status >= 500,
       };
     }
     return readImagesResponse(raw);
@@ -294,35 +294,61 @@ export async function handleCodexImagesApi({
 
   const outcomes = await Promise.all(Array.from({ length: requestedCount }, () => fetchOne()));
   const retryImageQuota = recordImageQuotaCooldown(provider, model, connectionId, outcomes);
-  const safeToReplay = outcomes.every(
-    (outcome) => isFailure(outcome) && !outcome.ambiguous &&
-      (outcome.retryable || outcome.status === 401 || (outcome.quotaResetAtMs ?? 0) > Date.now())
-  );
-  const ambiguousBatch = outcomes.some((outcome) => !isFailure(outcome) || outcome.ambiguous);
+
+  const failures = outcomes.filter(isFailure);
+  if (failures.length === outcomes.length) {
+    const ambiguousBatch = failures.some((failure) => failure.ambiguous);
+    const isAccountRejection = (failure: CodexImagesFailure) =>
+      !failure.ambiguous &&
+      (failure.retryable || failure.status === 401 || (failure.quotaResetAtMs ?? 0) > 0);
+    const safeToReplay = !ambiguousBatch && failures.every(isAccountRejection);
+    const failure =
+      failures.find((f) => f.ambiguous) ||
+      failures.find((f) => !isAccountRejection(f)) ||
+      failures[0];
+    return saveImageErrorResult({
+      provider,
+      model,
+      status: failure.status,
+      startTime,
+      error: failure.error,
+      requestBody: requestBodyForLog,
+      path: logPath,
+      ...(safeToReplay && (failure.retryable || retryImageQuota) ? { retryable: true } : {}),
+      ...(ambiguousBatch ? { submissionState: "ambiguous" as const } : {}),
+    });
+  }
 
   const collected: string[] = [];
+  const successfulSlots: number[] = [];
+  const failedSlots: Array<{ index: number; status: number; submission_ambiguous: boolean }> = [];
   let created: number | null = null;
   let outputFormat: string | null = null;
   let usage: unknown = undefined;
-  for (const outcome of outcomes) {
+  for (const [index, outcome] of outcomes.entries()) {
     if (isFailure(outcome)) {
-      return saveImageErrorResult({
-        provider,
-        model,
+      failedSlots.push({
+        index,
         status: outcome.status,
-        startTime,
-        error: outcome.error,
-        requestBody: requestBodyForLog,
-        path: logPath,
-        ...(safeToReplay && (outcome.retryable || retryImageQuota) ? { retryable: true } : {}),
-        ...(ambiguousBatch ? { submissionState: "ambiguous" as const } : {}),
+        submission_ambiguous: outcome.ambiguous === true,
       });
+      continue;
     }
     collected.push(...outcome.images);
+    successfulSlots.push(...outcome.images.map(() => index));
     created = created ?? outcome.created;
     outputFormat = outputFormat ?? outcome.outputFormat;
     usage = sumUsage(usage, outcome.usage);
   }
+  // Keep the OpenAI data array unchanged; on partial success, map each returned
+  // image to its zero-based request slot and report failures separately.
+  const partialCompletion = failedSlots.length
+    ? {
+        requested_count: requestedCount,
+        successful_slots: successfulSlots,
+        failures: failedSlots,
+      }
+    : undefined;
 
   // Same envelope rules as the hosted-tool path (#12268): bytes in b64_json unless the
   // caller explicitly asked for `url`, in which case a data: URI is returned.
@@ -337,7 +363,11 @@ export async function handleCodexImagesApi({
     model,
     startTime,
     requestBody: requestBodyForLog,
-    responseBody: { images_count: images.length, ...(usage ? { usage } : {}) },
+    responseBody: {
+      images_count: images.length,
+      ...(usage ? { usage } : {}),
+      ...(partialCompletion ? { partial_completion: partialCompletion } : {}),
+    },
     created,
     images,
     path: logPath,
@@ -345,5 +375,8 @@ export async function handleCodexImagesApi({
   // The Images routes report token usage in the OpenAI gpt-image-* `usage` shape; pass it
   // through so callers (and future usage accounting) see what the image actually cost.
   if (usage) (result.data as Record<string, unknown>).usage = usage;
+  if (partialCompletion) {
+    (result.data as Record<string, unknown>).partial_completion = partialCompletion;
+  }
   return result;
 }

@@ -1296,8 +1296,7 @@ async function handleGeminiImageGeneration({ model, providerConfig, body, creden
     "Content-Type": "application/json",
     Authorization: `Bearer ${token}`,
   };
-  applyAntigravityClientProfileHeaders(headers, credentialRecord, antigravityBody);
-  delete headers["x-goog-user-project"];
+  applyAntigravityClientProfileHeaders(headers, credentialRecord);
 
   if (log) {
     const promptPreview = promptText.slice(0, 60);
@@ -2686,6 +2685,37 @@ async function observeCodexImageQuota(
   };
 }
 
+/** Parse one SSE `data:` line into a response.completed event, or null for any other line. */
+function completedEventFromSseLine(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("data:")) return null;
+  const payload = trimmed.slice(5).trim();
+  if (!payload || payload === "[DONE]") return null;
+  try {
+    const evt = JSON.parse(payload) as Record<string, unknown>;
+    return evt?.type === "response.completed" ? evt : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Image-tool token usage from the response.completed event (tool_usage.image_gen), for the
+ * call log only. Never returned as `data.usage`: the accounting path would price it at the
+ * host model's text rates. Zero or missing blocks are ignored. */
+export function extractImageGenToolUsage(sseText: string): Record<string, unknown> | null {
+  for (const line of String(sseText || "").split("\n")) {
+    const evt = completedEventFromSseLine(line);
+    if (!evt) continue;
+    const response = evt.response as Record<string, unknown> | undefined;
+    const toolUsage = response?.tool_usage as Record<string, unknown> | undefined;
+    const imageGen = toolUsage?.image_gen as Record<string, unknown> | undefined;
+    if (!imageGen || typeof imageGen !== "object") return null;
+    const total = (Number(imageGen.input_tokens) || 0) + (Number(imageGen.output_tokens) || 0);
+    return total > 0 ? imageGen : null;
+  }
+  return null;
+}
+
 // The image_generation hosted tool accepts { "auto" | "low" | "medium" | "high" }
 // for `quality`. Legacy image clients often send "standard" / "hd". Map those values
 // so OpenWebUI's quality dropdown doesn't silently get rejected upstream.
@@ -2837,7 +2867,15 @@ async function handleCodexImageGeneration({
     log.info("IMAGE", `${provider}/${model} (codex-responses) | prompt: ${promptSummary}`);
   }
 
-  const fetchOneImage = async () => {
+  type HostedImageOutcome =
+    | { ok: false; error: Parameters<typeof saveImageErrorResult>[0] }
+    | {
+        ok: true;
+        items: ReturnType<typeof extractImageGenerationCalls>;
+        quotaAfter: Awaited<ReturnType<typeof observeCodexImageQuota>>;
+        toolUsage: ReturnType<typeof extractImageGenToolUsage>;
+      };
+  const fetchOneImage = async (): Promise<HostedImageOutcome> => {
     let response: Response;
     try {
       response = await fetch(providerConfig.baseUrl, {
@@ -2866,8 +2904,28 @@ async function handleCodexImageGeneration({
 
     const quotaAfter = await observeCodexImageQuota(credentials, model, response);
 
+    let rawSSE: string;
+    try {
+      rawSSE = await response.text();
+    } catch (error) {
+      const message = sanitizeErrorMessage(error);
+      if (log) log.error("IMAGE", `${provider} response read error: ${message}`);
+      return {
+        ok: false as const,
+        error: {
+          provider,
+          model,
+          status: 502,
+          startTime,
+          error: `Image provider response interrupted: ${message}`,
+          requestBody: requestBodyForLog,
+          path: logPath,
+          submissionState: "ambiguous" as const,
+        },
+      };
+    }
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = rawSSE;
       const safeError = sanitizeImageProviderError(errorText);
       const safeErrorLog =
         typeof safeError === "string" ? safeError : JSON.stringify(safeError ?? {});
@@ -2889,27 +2947,8 @@ async function handleCodexImageGeneration({
       };
     }
 
-    let rawSSE: string;
-    try {
-      rawSSE = await response.text();
-    } catch (error) {
-      const message = sanitizeErrorMessage(error);
-      if (log) log.error("IMAGE", `${provider} response read error: ${message}`);
-      return {
-        ok: false as const,
-        error: {
-          provider,
-          model,
-          status: 502,
-          startTime,
-          error: `Image provider response interrupted: ${message}`,
-          requestBody: requestBodyForLog,
-          path: logPath,
-          submissionState: "ambiguous" as const,
-        },
-      };
-    }
     const items = extractImageGenerationCalls(rawSSE);
+    const toolUsage = extractImageGenToolUsage(rawSSE);
     if (items.length === 0) {
       return {
         ok: false as const,
@@ -2927,16 +2966,26 @@ async function handleCodexImageGeneration({
       };
     }
 
-    return { ok: true as const, items, quotaAfter };
+    return { ok: true as const, items, quotaAfter, toolUsage };
   };
 
   const imageResults = await Promise.all(
     Array.from({ length: requestedCount }, () => fetchOneImage())
   );
 
+  const failure = selectHostedImageBatchFailure(imageResults);
+  if (failure) return saveImageErrorResult(failure);
+
   const collected: Array<{ b64_json: string; revised_prompt?: string }> = [];
+  const usageTotals = { input_tokens: 0, output_tokens: 0 };
+  let sawToolUsage = false;
   for (const imageResult of imageResults) {
-    if (!imageResult.ok) return saveImageErrorResult(imageResult.error);
+    if (!imageResult.ok) continue;
+    if (imageResult.toolUsage) {
+      sawToolUsage = true;
+      usageTotals.input_tokens += Number(imageResult.toolUsage.input_tokens) || 0;
+      usageTotals.output_tokens += Number(imageResult.toolUsage.output_tokens) || 0;
+    }
     for (const item of imageResult.items) {
       collected.push({
         b64_json: item.b64,
@@ -2993,11 +3042,35 @@ async function handleCodexImageGeneration({
     model,
     startTime,
     requestBody: requestBodyForLog,
-    responseBody: { images_count: data.length },
+    responseBody: {
+      images_count: data.length,
+      // Call-log only (see extractImageGenToolUsage). Never on the returned result: the
+      // accounting path would price these tokens at the host model's text rates.
+      ...(sawToolUsage ? { usage: usageTotals } : {}),
+    },
     images: data,
     telemetry: quotaTelemetry ? { codexQuota: quotaTelemetry } : null,
     path: logPath,
   });
+}
+
+type HostedImageFailure = Parameters<typeof saveImageErrorResult>[0];
+
+/** A paid fan-out can rotate accounts only when every child was rejected. */
+function selectHostedImageBatchFailure(
+  results: ReadonlyArray<{ ok: true } | { ok: false; error: HostedImageFailure }>
+): HostedImageFailure | undefined {
+  const failures = results.filter((result) => result.ok === false);
+  if (failures.length === 0) return undefined;
+  const ambiguous =
+    failures.length !== results.length ||
+    failures.some((result) => result.error.submissionState === "ambiguous");
+  const failure =
+    failures.find((result) => result.error.status !== 401 && !result.error.retryable) ||
+    failures[0];
+  return ambiguous
+    ? { ...failure.error, retryable: false, submissionState: "ambiguous" }
+    : failure.error;
 }
 
 type CodexImageSubmissionState = "ambiguous" | "definitive-failure";
@@ -3047,7 +3120,7 @@ export async function handleCodexImageEdit({
     model,
     provider,
     providerConfig,
-    body: { ...body, n: 1 },
+    body: { ...body, n: isCodexImagesApiModel(model) ? resolveRequestedImageCount(body.n) : 1 },
     credentials,
     log,
     referenceImages,

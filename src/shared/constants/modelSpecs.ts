@@ -167,7 +167,15 @@ const GEMINI_36_FLASH_MODEL_SPEC = {
 } satisfies ModelSpec;
 
 export const MODEL_SPECS: Record<string, ModelSpec> = {
-  // Public API limits; the Codex OAuth registry carries its own smaller context cap.
+  // Public API limits; Codex's smaller window lives in its provider registry.
+  "gpt-6.2-sol": {
+    ...GPT_5_6_MODEL_SPEC,
+    aliases: ["openai/gpt-6.2-sol"],
+  },
+  "gpt-6.2-astra": {
+    ...GPT_5_6_MODEL_SPEC,
+    aliases: ["openai/gpt-6.2-astra"],
+  },
   "gpt-6.1-sol": {
     ...GPT_5_6_MODEL_SPEC,
     aliases: ["openai/gpt-6.1-sol"],
@@ -400,6 +408,19 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     defaultGeminiThinkingLevel: "high",
   },
 
+  // ── Gemini 4 Neon ───────────────────────────────────────────────
+  // Thinking levels low/medium/high/xhigh, default high:
+  // https://aistudio.google.com/docs/models/gemini-4-neon
+  "gemini-4-neon": {
+    maxOutputTokens: 65536,
+    contextWindow: 1048576,
+    supportsThinking: true,
+    supportsTools: true,
+    supportsVision: true,
+    geminiThinkingLevels: ["low", "medium", "high", "xhigh"],
+    defaultGeminiThinkingLevel: "high",
+  },
+
   // Provider-neutral compatibility for providers that still serve Gemini 3.6.
   // Antigravity/AGY availability is governed by their own provider catalogs and
   // retirement filters; these shared specs must not be treated as an allowlist.
@@ -523,7 +544,7 @@ export const MODEL_SPECS: Record<string, ModelSpec> = {
     supportsTools: true,
     supportsVision: true,
     adaptiveThinkingOnly: true,
-    aliases: BEDROCK_CLAUDE_ALIASES("claude-haiku-5-5"),
+    aliases: BEDROCK_CLAUDE_ALIASES("claude-haiku-5-5", "claude-haiku-5.5"),
   },
 
   // ── Claude Sonnet 5.5 ───────────────────────────────────────────

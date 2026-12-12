@@ -43,6 +43,12 @@ export const geminiProvider: RegistryEntry = {
       supportsVision: true,
     },
     {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      toolCalling: true,
+      supportsVision: true,
+    },
+    {
       id: "gemini-3.7-flash",
       name: "Gemini 3.7 Flash",
       toolCalling: true,
@@ -51,6 +57,12 @@ export const geminiProvider: RegistryEntry = {
     {
       id: "gemini-3.1-pro-preview",
       name: "Gemini 3.1 Pro Preview",
+      toolCalling: true,
+      supportsVision: true,
+    },
+    {
+      id: "gemini-3.5-flash-lite",
+      name: "Gemini 3.5 Flash Lite",
       toolCalling: true,
       supportsVision: true,
     },

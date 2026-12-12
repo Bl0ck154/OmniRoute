@@ -39,6 +39,7 @@ test("the OpenAI API model remains separate from the Codex OAuth model", () => {
   const row = openaiProvider.models.find((model) => model.id === BASE);
   assert.ok(row);
   assert.equal(row.contextLength, 1050000);
+  assert.deepEqual(row.supportedThinkingEfforts, ["low", "medium", "high", "xhigh", "max"]);
   assert.equal(getModelSpec(`openai/${BASE}`)?.contextWindow, 1050000);
   assert.equal(getPricingForModel("openai", BASE)?.cached, 0.1);
 });

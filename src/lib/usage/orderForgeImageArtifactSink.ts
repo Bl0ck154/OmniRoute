@@ -110,7 +110,7 @@ function decodeValidatedImage(result: unknown): {
   format: "png" | "jpeg" | "webp";
 } | null {
   if (typeof result !== "string" || !result || result.length > MAX_ENCODED_BYTES) return null;
-  if (result.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(result)) return null;
+  if (result.length % 4 !== 0) return null;
 
   let data: Buffer;
   try {
@@ -119,7 +119,10 @@ function decodeValidatedImage(result: unknown): {
     return null;
   }
   if (!data.length || data.length > MAX_IMAGE_BYTES) return null;
-  if (data.toString("base64").replace(/=+$/, "") !== result.replace(/=+$/, "")) return null;
+  // Buffer's decoder is permissive. An exact canonical round trip rejects
+  // whitespace, URL-safe variants, malformed padding and truncated inputs,
+  // without running an unbounded regular expression on multi-megabyte strings.
+  if (data.toString("base64") !== result) return null;
 
   if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     return { data, format: "png" };
@@ -247,14 +250,21 @@ export function persistOrderForgeImageArtifacts(input: PersistInput): StoredOrde
               ? (item as Record<string, unknown>)
               : {};
           const dataUrl = typeof record.url === "string" ? record.url : "";
-          const dataUrlMatch = dataUrl.match(/^data:image\/(?:png|jpeg|webp);base64,(.+)$/i);
+          // Check only the bounded header. Never match the entire image payload.
+          const comma = dataUrl.indexOf(",");
+          const encodedUrl =
+            comma > 0 &&
+            comma <= 32 &&
+            /^data:image\/(?:png|jpeg|webp);base64$/i.test(dataUrl.slice(0, comma))
+              ? dataUrl.slice(comma + 1)
+              : "";
           return {
             id: "image-" + String(index + 1),
             type: "image_generation_call",
             result:
               typeof record.b64_json === "string"
                 ? record.b64_json
-                : dataUrlMatch?.[1] || "",
+                : encodedUrl,
           };
         })
       : [];

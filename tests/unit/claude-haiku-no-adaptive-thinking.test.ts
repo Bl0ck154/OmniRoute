@@ -87,6 +87,13 @@ describe("normalizeClaudeHaikuConstraints", () => {
     assert.deepEqual(out.output_config, { effort: "high" });
   });
 
+  it("leaves upstream dotted Haiku 5.5 aliases adaptive-only", () => {
+    for (const model of ["claude-haiku-5.5", "bedrock/anthropic.claude-haiku-5.5"]) {
+      const input = { model, thinking: { type: "adaptive" }, output_config: { effort: "high" } };
+      assert.strictEqual(normalizeClaudeHaikuConstraints(input, model), input);
+    }
+  });
+
   it("still downgrades adaptive on pre-5 Haiku (4.5 keeps the manual-only contract)", () => {
     const input = {
       model: "claude-haiku-4-5-20251001",
