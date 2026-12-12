@@ -99,6 +99,17 @@ test("the sweep evicts expired entries that nothing reads again", (t) => {
   assert.equal(store.getPendingContinuationStateCount(), 0);
 });
 
+test("pending count excludes expired entries even before the sweep interval", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_500_000 });
+  seed("resp-count-expired");
+  assert.equal(store.getPendingContinuationStateCount(), 1);
+
+  // No lookup, fresh insertion, or interval callback has run at this point.
+  // The diagnostic must not count a full-history bridge after its TTL.
+  t.mock.timers.setTime(1_500_000 + SEED_TTL_MS);
+  assert.equal(store.getPendingContinuationStateCount(), 0);
+});
+
 test("seeding evicts entries that are already expired", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 2_000_000 });
   seed("resp-expired");
@@ -175,7 +186,11 @@ test("a failed row insert releases the bridge", async () => {
   assert.equal(resolve("resp-insert-failed"), null);
 });
 
-test("the bridge survives a locked insert until the retry lands", async () => {
+test("the bridge survives a locked insert until the retry lands", async (t) => {
+  // The production retry timer is deliberately unrefed. Keep the test alive
+  // until the real retry settles, including on an otherwise idle Node process.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
   await withCallLogTrigger("INSERT", "database is locked", async (dropTrigger) => {
     const save = fullSave("resp-lock-retried");
     await new Promise((done) => setImmediate(done));
@@ -192,7 +207,11 @@ test("the bridge survives a locked insert until the retry lands", async () => {
   assert.deepEqual(resolve("resp-lock-retried"), STATE);
 });
 
-test("a locked insert whose retry also fails releases the bridge", async () => {
+test("a locked insert whose retry also fails releases the bridge", async (t) => {
+  // The production retry timer is deliberately unrefed. Keep the test alive
+  // until the real retry settles, including on an otherwise idle Node process.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
   await withCallLogTrigger("INSERT", "database is locked", async () => {
     await fullSave("resp-lock-failed");
   });
