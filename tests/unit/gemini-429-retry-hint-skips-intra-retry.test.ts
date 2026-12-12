@@ -81,6 +81,16 @@ test("429 without any hint keeps the intra-URL retry", async () => {
   assert.equal(calls, 1 + BaseExecutor.RETRY_CONFIG.maxAttempts);
 });
 
+test("direct Gemini RESOURCE_EXHAUSTED without a retry hint rotates after one send", async () => {
+  const { status, calls, body } = await executeAgainst(() => new Response(
+    JSON.stringify({ error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED" } }),
+    { status: 429 }
+  ));
+  assert.equal(status, 429);
+  assert.equal(calls, 1);
+  assert.match(body, /RESOURCE_EXHAUSTED/);
+});
+
 test("readRateLimitRetryHintMs prefers the header and leaves the body readable", async () => {
   const response = gemini429("37s", { "Retry-After": "5" });
   assert.equal(await readRateLimitRetryHintMs(response), 5_000);

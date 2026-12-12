@@ -82,6 +82,17 @@ const DEFAULT_ROUTER_CONFIG: VisionBridgeRouterConfig = {
   excludedModels: [],
 };
 
+// Retired/unreliable direct Gemini Flash models must not be discovered for
+// implicit image-description subrequests. An explicitly configured model
+// remains a caller choice; this is not a global catalog or API ban.
+const LEGACY_GEMINI_AUTO_VISION_MODELS = new Set([
+  "gemini/gemini-2.5-flash",
+  "gemini/gemini-2.5-flash-lite",
+  "gemini/gemini-3-flash-preview",
+  "gemini/gemini-3.1-flash-lite",
+  "gemini/gemini-3.1-flash-lite-preview",
+]);
+
 // In-memory latency tracker (would be Redis in production)
 const latencyStore = new Map<string, LatencyRecord[]>();
 const selectionCache = new Map<string, { modelId: string; expiresAt: number }>();
@@ -327,6 +338,7 @@ async function getVisionCapableModels(
         if (!model?.id) return false;
         const fullModelId = `${providerAlias}/${model.id}`;
         return (
+          !LEGACY_GEMINI_AUTO_VISION_MODELS.has(fullModelId) &&
           getResolvedModelCapabilities(fullModelId).supportsVision === true &&
           !isVisionBridgeForcedModel(fullModelId)
         );
