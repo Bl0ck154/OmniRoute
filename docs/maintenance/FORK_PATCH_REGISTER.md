@@ -1,6 +1,6 @@
 # Fork patch register — Bl0ck154/OmniRoute
 
-> **Current contribution status:** [Upstream port status](../UPSTREAM_PORT_STATUS.md) tracks verified upstream PRs, fork synchronization, CI blockers and next actions. Historical counts and SHA references below are dated snapshots, not live status.
+> **Current verified release (2026-12-12):** `3.8.56-custom.57` is installed and active. See [Upstream port status](../UPSTREAM_PORT_STATUS.md) for exact source, CI, backup, rollback and upstream PR dispositions. Historical counts and SHA references below are dated snapshots, not live status.
 
 **Late 2026-11-03 migration correction:** Upstream now owns SQL versions 223 (call-log queue wait) and 224 (per-family proxy egress IPs). The fork-owned proxy attempt timing migration uses **900** to avoid recurring adjacent-version collisions. Both previously shipped ledger identities, 223 and 224 with name `proxy_logs_attempt_timing`, reconcile to 900 before the official migrations run; synthetic tests cover both upgrade paths.
 
