@@ -100,6 +100,10 @@ jobs:
           tests/unit/breaker-network-error-guard.test.ts
           tests/unit/buffered-responses-failure.test.ts
           tests/unit/codex-overload-scope.test.ts
+          tests/unit/codex-sse-capacity-fallback.test.ts
+          tests/unit/codex-sse-overload-classification.test.ts
+          tests/unit/chatcore-nonstream-client-abort-listener.test.ts
+          tests/unit/codex-same-account-transport-retry-9708.test.ts
           tests/unit/codex-quota-owner-cache.test.ts
           tests/unit/codex-credential-binding.test.ts
           tests/unit/codex-refresh-token-identity.test.ts

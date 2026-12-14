@@ -61,6 +61,7 @@ test("CodexExecutor.execute converts a 200-OK SSE stream carrying a model-at-cap
     assert.equal(result.response.status, 503);
     const body = await result.response.json();
     assert.match(body.error.message, /at capacity/i);
+    assert.equal(body.error.code, "service_unavailable");
     // Hard Rule #12: never leak raw stack/paths in the sanitized error body.
     assert.equal(body.error.message.includes("at /"), false);
   } finally {
@@ -68,47 +69,77 @@ test("CodexExecutor.execute converts a 200-OK SSE stream carrying a model-at-cap
   }
 });
 
-test("CodexExecutor.execute converts server_is_overloaded / service_unavailable_error SSE payloads into a 503 Response", async () => {
-  const executor = new CodexExecutor();
-  const originalFetch = globalThis.fetch;
+for (const { event, expectedCode, retry } of [
+  {
+    event: {
+      type: "error",
+      error: { type: "server_is_overloaded", message: "The server is overloaded. Please retry later." },
+    },
+    expectedCode: "server_is_overloaded",
+    retry: false,
+  },
+  {
+    event: {
+      type: "response.failed",
+      response: {
+        status: "failed",
+        error: { code: "server_is_overloaded", type: "server_error", message: "Overloaded" },
+      },
+    },
+    expectedCode: "server_is_overloaded",
+    retry: false,
+  },
+  {
+    event: {
+      type: "error",
+      error: { type: "service_unavailable_error", message: "Service is temporarily unavailable." },
+    },
+    expectedCode: "service_unavailable",
+    retry: true,
+  },
+]) {
+  test(`CodexExecutor.execute preserves the retry classification of ${event.type}: ${expectedCode}`, async () => {
+    const executor = new CodexExecutor();
+    const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async () =>
-    new Response(
-      sseStreamFromChunks([
-        'event: error\ndata: {"error":{"type":"server_is_overloaded","message":"The server is overloaded. Please retry later."}}\n\n',
-      ]),
-      {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      }
-    );
+    globalThis.fetch = async () =>
+      new Response(
+        sseStreamFromChunks([
+          `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+        ]),
+        {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }
+      );
 
-  try {
-    const result = await executor.execute({
-      model: "gpt-5.5",
-      body: { model: "gpt-5.5", input: [{ role: "user", content: "hello" }] },
-      stream: true,
-      credentials: { accessToken: "codex-token" },
-    });
+    try {
+      const result = await executor.execute({
+        model: "gpt-5.5",
+        body: { model: "gpt-5.5", input: [{ role: "user", content: "hello" }] },
+        stream: true,
+        credentials: { accessToken: "codex-token" },
+      });
 
-    assert.equal(result.response.status, 503);
-    const body = await result.response.json();
-    assert.equal(body.error.code, "server_is_overloaded");
-    assert.equal(
-      shouldRetrySameAccountTransport({
-        provider: "codex",
-        status: result.response.status,
-        errorText: body.error.message,
-        errorCode: body.error.code,
-        errorType: body.error.type,
-        attempt: 0,
-      }),
-      false
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+      assert.equal(result.response.status, 503);
+      const body = await result.response.json();
+      assert.equal(body.error.code, expectedCode);
+      assert.equal(
+        shouldRetrySameAccountTransport({
+          provider: "codex",
+          status: result.response.status,
+          errorText: body.error.message,
+          errorCode: body.error.code,
+          errorType: body.error.type,
+          attempt: 0,
+        }),
+        retry
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
 
 test("CodexExecutor.execute reassembles a normal 200-OK SSE stream byte-intact after peeking for transient errors", async () => {
   const executor = new CodexExecutor();
