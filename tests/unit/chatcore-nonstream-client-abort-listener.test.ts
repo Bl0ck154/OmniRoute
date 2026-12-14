@@ -86,3 +86,24 @@ test("a non-streamed answer leaves no abort listener on the combo client signal"
     "the stream controller's abort listener must be released once the non-streamed answer is done"
   );
 });
+
+test("an early non-streamed provider error leaves no abort listener on the combo client signal", async () => {
+  globalThis.fetch = (async () =>
+    Response.json(
+      {
+        type: "error",
+        error: { type: "invalid_request_error", message: "Invalid request fixture" },
+      },
+      { status: 400 }
+    )) as typeof fetch;
+  const client = new AbortController();
+  const target = new AbortController();
+  const signal = AbortSignal.any([client.signal, target.signal]);
+
+  const result = await runNonStream(signal);
+
+  assert.equal(result.success, false);
+  assert.equal((result.response as Response).status, 400);
+  await (result.response as Response).json();
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+});
