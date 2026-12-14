@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +22,7 @@ const { buildTargetTimeoutRunner, COMBO_TARGET_TIMEOUT_CODE } =
   await import("../../open-sse/services/combo/targetTimeoutRunner.ts");
 const { observeUpstreamFirstOutput, shouldStreamUpstreamForFirstOutput, getComboFirstOutputHook } =
   await import("../../open-sse/services/combo/nonStreamFirstOutput.ts");
-const { resolveDispatchClientRawRequest } =
+const { buildClientRawRequest, resolveDispatchClientRawRequest } =
   await import("../../src/sse/handlers/chat/clientRawRequest.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 
@@ -478,4 +479,95 @@ test("a caller that joins a shared non-streamed execution receives its first out
   assert.equal(a.success && b.success, true);
   assert.equal(first, 1);
   assert.equal(joiner, 1, "the joining caller's timer must hear about the first output");
+});
+
+test("22872 isolated combo memory profile", async () => {
+  assert.equal(typeof global.gc, "function", "run the profile with --expose-gc");
+  let fetches = 0;
+  let residualListeners = 0;
+  globalThis.fetch = (async () => {
+    fetches++;
+    return sseResponse(Object.values(CLAUDE_FRAMES));
+  }) as typeof fetch;
+  const runner = buildTargetTimeoutRunner({
+    comboTargetTimeoutMs: 120_000,
+    log: noopLog(),
+    handleSingleModel: async (body, _model, target) => {
+      const client = new AbortController();
+      const request = new Request("http://127.0.0.1/v1/messages", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          "x-omniroute-no-log": "true",
+        },
+        signal: client.signal,
+      });
+      const raw = buildClientRawRequest(request, body);
+      const dispatch = resolveDispatchClientRawRequest(
+        raw,
+        target?.modelAbortSignal,
+        target?.comboFirstOutput
+      );
+      assert.ok(dispatch?.signal);
+      const result = await handleChatCore({
+        body,
+        modelInfo: { provider: "anthropic", model: "claude-sonnet-4-6", extendedContext: false },
+        credentials: { apiKey: "test-anthropic-key", providerSpecificData: {} },
+        log: noopLog(),
+        clientRawRequest: dispatch,
+        userAgent: "claude-code/2.1.154",
+      } as Parameters<typeof handleChatCore>[0]);
+      residualListeners += getEventListeners(dispatch.signal, "abort").length;
+      return result.response as Response;
+    },
+  });
+  let promptBytes = 0;
+  let requests = 0;
+  async function batch(count: number) {
+    for (let i = 0; i < count; i++) {
+      const seq = requests++;
+      const text = Array.from(
+        { length: 6500 },
+        (_, row) => `Synthetic document ${seq}, record ${row}: local context for memory profiling only.`
+      ).join("\n");
+      promptBytes = Buffer.byteLength(text);
+      const body = {
+        ...messagesBody(),
+        messages: [{ role: "user", content: [{ type: "text", text }] }],
+      };
+      const response = await runner(body, "claude/claude-sonnet-4-6", {
+        modelAbortSignal: new AbortController().signal,
+      });
+      const json = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(json).slice(0, 1000));
+      assert.equal(json.content?.find((block: { type: string }) => block.type === "text")?.text, "Hello there");
+    }
+  }
+  async function sample(phase: string) {
+    for (let i = 0; i < 5; i++) {
+      await flushAsyncSideEffects();
+      global.gc!();
+    }
+    const memory = process.memoryUsage();
+    console.log("MEMORY_22872 " + JSON.stringify({
+      phase,
+      requests,
+      fetches,
+      promptBytes,
+      residualListeners,
+      heapUsed: memory.heapUsed,
+      heapTotal: memory.heapTotal,
+      rss: memory.rss,
+      external: memory.external,
+      arrayBuffers: memory.arrayBuffers,
+    }));
+  }
+  await batch(20);
+  await sample("warm");
+  await batch(400);
+  await sample("after400");
+  await batch(400);
+  await sample("after800");
+  assert.equal(fetches, requests, "every unique request must reach the mocked upstream");
 });

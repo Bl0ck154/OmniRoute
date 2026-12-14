@@ -1,0 +1,61 @@
+name: Diagnostic 22872 combo memory (do not merge)
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches: [production]
+    paths:
+      - '.github/workflows/diagnostic-22872-memory.yml'
+      - 'tests/unit/combo-nonstream-first-output.test.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnostic-22872-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event.pull_request.draft && github.event.pull_request.head.ref == 'diagnostic/22872-combo-memory' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      JWT_SECRET: ci-test-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz
+      API_KEY_SECRET: ci-test-api-secret-0123456789-abcdefghijklmnopqrstuvwxyz
+      INITIAL_PASSWORD: ci-only-password
+      DISABLE_SQLITE_AUTO_BACKUP: 'true'
+      OMNIROUTE_DISABLE_BACKGROUND_SERVICES: 'true'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Compare original and fixed combo request lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=a9ea2f656bb89feff16e1d5a8ce9fd8a55c4ea03
+          git fetch --no-tags --depth=1 origin "$BASE"
+          files=(open-sse/handlers/chatCore.ts open-sse/utils/streamHandler.ts open-sse/executors/codex.ts)
+          trap 'git restore --source=HEAD -- "${files[@]}"' EXIT
+          run_profile() {
+            node --expose-gc --import tsx/esm \
+              --import ./open-sse/utils/setupPolyfill.ts \
+              --import ./tests/_setup/isolateDataDir.ts \
+              --test --test-force-exit --test-name-pattern='22872 isolated combo memory profile' \
+              tests/unit/combo-nonstream-first-output.test.ts > "/tmp/profile-$1.log" 2>&1 || { tail -100 "/tmp/profile-$1.log"; return 1; }
+            grep 'MEMORY_22872 ' "/tmp/profile-$1.log"
+          }
+          echo "::group::Before PR 174"
+          git restore --source="$BASE" -- "${files[@]}"
+          run_profile before
+          echo "::endgroup::"
+          echo "::group::After PR 174"
+          git restore --source=HEAD -- "${files[@]}"
+          run_profile after
+          echo "::endgroup::"
