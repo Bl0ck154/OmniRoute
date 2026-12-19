@@ -2,6 +2,10 @@ import {
   acceptModelAvailabilityResponse,
   inheritModelAvailabilityEvidence,
 } from "../../services/modelAvailabilityEvidence.ts";
+import {
+  formatDroppedRequestFields,
+  getDroppedRequestFields,
+} from "../../utils/droppedRequestFields.ts";
 import { readStreamBuyerCost } from "../../utils/buyerCostMicro.ts";
 import { inheritEmptyTurnPolicy } from "../../utils/emptyTurnPolicy.ts";
 import {
@@ -123,6 +127,7 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
     clientResponseFormat,
     comboStrategy,
     compressionResponseMeta,
+    effectiveEffortMeta,
     connectionId,
     contextEditingEnabled,
     copilotCompatibleReasoning,
@@ -223,6 +228,7 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
       model,
       resolveConnectionTimeoutMs(credentials?.providerSpecificData)
     ),
+    declaredTimeoutMs: resolveConnectionTimeoutMs(credentials?.providerSpecificData),
   });
   if (streamReadinessPolicy.timeoutMs !== streamReadinessPolicy.baseTimeoutMs) {
     log?.debug?.(
@@ -434,6 +440,8 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
     contextWindow: getSourcedTokenLimit(provider, currentModel),
     pendingRequestId,
     compressionResponseMeta,
+    effectiveEffortMeta,
+    droppedFields: formatDroppedRequestFields(getDroppedRequestFields(providerResponse)),
     comboStrategy,
     fallbackAttempts,
     isCombo, // #14116: foreign-account quota-header strip (only meaningful when true)
