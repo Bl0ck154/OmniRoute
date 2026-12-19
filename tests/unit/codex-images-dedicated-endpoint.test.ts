@@ -440,8 +440,13 @@ test("v1 image edit route sends Codex GPT Image references to the Images edits r
   formData.append("image[]", new File([jpeg], "style.jpg", { type: "image/jpeg" }));
   formData.append("image", new File([png], "cup.png", { type: "image/png" }));
 
+  const apiKey = await apiKeysDb.createApiKey("image-edit-test", "image-test");
   const response = await imageEditRoute.POST(
-    new Request("http://localhost/api/v1/images/edits", { method: "POST", body: formData })
+    new Request("http://localhost/api/v1/images/edits", {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey.key}` },
+      body: formData,
+    })
   );
   const body = (await response.json()) as { data: Array<{ b64_json?: string }> };
 
@@ -475,6 +480,7 @@ test("GPT Image 2.5 forwards 16 references and rejects 17 before upstream", asyn
   captureFetch(calls, () => imagesResponse("ZWRpdGVk"));
 
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const apiKey = await apiKeysDb.createApiKey("image-reference-count-test", "image-test");
   const requestFor = (count: number) => {
     const formData = new FormData();
     formData.set("prompt", "combine the color references");
@@ -487,6 +493,7 @@ test("GPT Image 2.5 forwards 16 references and rejects 17 before upstream", asyn
     }
     return new Request("http://localhost/api/v1/images/edits", {
       method: "POST",
+      headers: { authorization: `Bearer ${apiKey.key}` },
       body: formData,
     });
   };
@@ -526,8 +533,13 @@ test("v1 image edit route sends Codex GPT Image 2.5 Sunburst references to the I
   formData.set("model", "codex/gpt-image-2.5-sunburst");
   formData.append("image", new File([png], "cup.png", { type: "image/png" }));
 
+  const apiKey = await apiKeysDb.createApiKey("image-edit-test", "image-test");
   const response = await imageEditRoute.POST(
-    new Request("http://localhost/api/v1/images/edits", { method: "POST", body: formData })
+    new Request("http://localhost/api/v1/images/edits", {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey.key}` },
+      body: formData,
+    })
   );
   const body = (await response.json()) as { data: Array<{ b64_json?: string }> };
 
@@ -598,8 +610,13 @@ test("v1 image edit route rejects unregistered Codex GPT Image ids without upstr
   formData.set("model", "codex/gpt-image-9-notreal");
   formData.append("image", new File([png], "cup.png", { type: "image/png" }));
 
+  const apiKey = await apiKeysDb.createApiKey("image-edit-test", "image-test");
   const response = await imageEditRoute.POST(
-    new Request("http://localhost/api/v1/images/edits", { method: "POST", body: formData })
+    new Request("http://localhost/api/v1/images/edits", {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey.key}` },
+      body: formData,
+    })
   );
   const body = (await response.json()) as { error: { message: string } };
 
@@ -804,11 +821,12 @@ test("dedicated Codex generation writes exactly one metadata row without prompt 
     testStatus: "active",
     providerSpecificData: {},
   });
+  const apiKey = await apiKeysDb.createApiKey("image-metadata-test", "image-test");
   const run = () =>
     imageRoute.POST(
       new Request("http://localhost/api/v1/images/generations", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey.key}` },
         body: JSON.stringify({
           model: "codex/gpt-image-2.5-flare",
           prompt: "synthetic-private-prompt",
