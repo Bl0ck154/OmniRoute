@@ -106,6 +106,27 @@ export const RENAMED_MIGRATION_COMPATIBILITY = [
     toVersion: "20261115231913",
     toName: "agent_session_messages",
   },
+  // #20090 builds ran the Kimi consolidation as 239 and 240 (both canonical base slots now)
+  // and then as 242. Move those rows to the timestamped file so the canonical 239/240 run
+  // and the Kimi data migration never re-runs.
+  {
+    fromVersion: "239",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
+  {
+    fromVersion: "240",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
+  {
+    fromVersion: "242",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
   {
     // Earlier revisions used 228, 231, 233 or 236; canonical upstream rows stay put.
     // Match the name too: canonical cleanup/cache rows must never be rehomed.
@@ -874,10 +895,14 @@ export const LEGACY_VERSION_SLOT_MIGRATIONS = [
   { version: "140", name: "ccr_blocks" },
   { version: "141", name: "api_key_cache_default_mode" },
   { version: "142", name: "connection_runtime_state" },
+  // Fork preferred connections at 170 move to the shipped 194 file via the rename map.
   { version: "176", name: "provider_connection_synced_models_at" },
   { version: "177", name: "xp_action_counts" },
   { version: "178", name: "memory_fts_skip_access_updates" },
   { version: "197", name: "model_capabilities_reasoning_efforts" },
+  // Fork proxy timing at 223/224 moves to the shipped 900 file via the rename map.
+  // Do not release these slots into legacy-* first: that would hide the original
+  // ledger row from reconciliation and spuriously replay the target migration.
 ] as const;
 
 export const SUPERSEDED_DUPLICATE_MIGRATIONS = [
