@@ -115,6 +115,8 @@ export type VideoJobPreset = {
   };
   /** dot path into the submit response identifying the job */
   taskIdPath: string;
+  /** Some provider task identifiers are not interchangeable. */
+  requireExactTaskId?: boolean;
   poll: {
     /** contains {taskId} */
     pathTemplate: string;
@@ -205,8 +207,9 @@ const VIDEO_JOB_PRESETS: Record<string, VideoJobPreset> = {
     displayName: "Agnes Video 2.5",
     authHeaderName: "Authorization",
     authScheme: "bearer",
-    // Wiki 2026-09-09 + live probe: POST /v1/videos returns `id`, poll GET /v1/videos/{id}, result `metadata.url`.
-    // seconds is a string. Do not reuse agnes-video-job (video_id + /agnesapi).
+    // Current Agnes 2.5 docs: id/task_id identify the create task, while
+    // video_id + model_name identify the result in every generation mode.
+    // https://agnes-ai.com/en/docs/agnes-video-25-flash
     baseUrlFallback: "https://apihub.agnes-ai.com",
     submit: {
       method: "POST",
@@ -221,12 +224,13 @@ const VIDEO_JOB_PRESETS: Record<string, VideoJobPreset> = {
         };
       },
     },
-    taskIdPath: "id",
-    poll: { pathTemplate: "/v1/videos/{taskId}" },
+    taskIdPath: "video_id",
+    requireExactTaskId: true,
+    poll: { pathTemplate: "/agnesapi?video_id={taskId}&model_name={model}" },
     statusPath: "status",
     statusDone: ["completed"],
     statusFailed: ["failed"],
-    resultPath: "metadata.url",
+    resultPath: "url",
     maxPolls: 60,
     pollIntervalMs: 2000,
   },
@@ -613,10 +617,12 @@ async function runVideoJobGeneration({
   // shared by every preset, and elsewhere id is often a correlation handle.
   const taskId =
     readStringPath(submitResult.data, preset.taskIdPath) ||
-    readStringPath(submitResult.data, "video_id") ||
-    readStringPath(submitResult.data, "task_id") ||
-    readStringPath(submitResult.data, "id") ||
-    readStringPath(submitResult.data, "request_id");
+    (preset.requireExactTaskId
+      ? null
+      : readStringPath(submitResult.data, "video_id") ||
+        readStringPath(submitResult.data, "task_id") ||
+        readStringPath(submitResult.data, "id") ||
+        readStringPath(submitResult.data, "request_id"));
   if (!taskId) {
     return {
       success: false,

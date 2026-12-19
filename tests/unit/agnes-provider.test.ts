@@ -415,7 +415,7 @@ test("agnes Video V2.0 submits with Bearer auth and polls by video_id and model_
   }
 });
 
-test("agnes Video 2.5-flash submits Bearer auth and polls /v1/videos/{id}", async () => {
+test("agnes Video 2.5-flash submits Bearer auth and polls by video_id and model_name", async () => {
   const originalFetch = globalThis.fetch;
   const originalSetTimeout = globalThis.setTimeout;
   const calls: Array<{
@@ -442,6 +442,7 @@ test("agnes Video 2.5-flash submits Bearer auth and polls /v1/videos/{id}", asyn
       return new Response(
         JSON.stringify({
           id: "task_nEV6cJjyzWnix1g1O9QHjnHzTstegDGM",
+          video_id: "video-25",
           status: "queued",
         }),
         { status: 200, headers: { "content-type": "application/json" } }
@@ -451,7 +452,8 @@ test("agnes Video 2.5-flash submits Bearer auth and polls /v1/videos/{id}", asyn
       JSON.stringify({
         id: "task_nEV6cJjyzWnix1g1O9QHjnHzTstegDGM",
         status: "completed",
-        metadata: { url: "https://platform-outputs.agnes-ai.space/video-25.mp4" },
+        internal_status: "pending",
+        url: "https://platform-outputs.agnes-ai.space/video-25.mp4",
       }),
       { status: 200, headers: { "content-type": "application/json" } }
     );
@@ -463,7 +465,8 @@ test("agnes Video 2.5-flash submits Bearer auth and polls /v1/videos/{id}", asyn
         model: "agnes/agnes-video-2.5-flash",
         prompt: "a red ball rolling on a white floor",
         seconds: "4",
-        mode: "text",
+        mode: "keyframe",
+        first_frame: "https://example.com/first.png",
         size: "720P",
         aspect_ratio: "16:9",
       },
@@ -478,15 +481,46 @@ test("agnes Video 2.5-flash submits Bearer auth and polls /v1/videos/{id}", asyn
     assert.equal(calls[0].method, "POST");
     assert.equal(calls[0].body?.model, "agnes-video-2.5-flash");
     assert.equal(calls[0].body?.seconds, "4");
-    assert.equal(calls[0].body?.mode, "text");
+    assert.equal(calls[0].body?.mode, "keyframe");
+    assert.equal(calls[0].body?.first_frame, "https://example.com/first.png");
     assert.equal(
       calls[1].url,
-      "https://apihub.agnes-ai.com/v1/videos/task_nEV6cJjyzWnix1g1O9QHjnHzTstegDGM"
+      "https://apihub.agnes-ai.com/agnesapi?video_id=video-25&model_name=agnes-video-2.5-flash"
     );
     assert.equal(calls[1].method, "GET");
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
+test("agnes 2.5 does not poll the create-task ID when video_id is absent", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async (_url, init) => {
+    calls += 1;
+    assert.equal(init?.method, "POST");
+    return new Response(JSON.stringify({ id: "task-only", status: "queued" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await handleVideoGeneration({
+      body: {
+        model: "agnes/agnes-video-2.5-flash",
+        prompt: "a red ball",
+        mode: "text",
+        seconds: "4",
+        size: "720P",
+      },
+      credentials: { apiKey: "agnes-key" },
+      log: null,
+    });
+    assert.equal(result.success, false);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
