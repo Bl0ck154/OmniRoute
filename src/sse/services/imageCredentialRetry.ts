@@ -1,5 +1,6 @@
 import { classify429 } from "@omniroute/open-sse/services/antigravity429Engine.ts";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error.ts";
+import type { CodexImageQuotaTelemetryShape } from "@/lib/images/codexImageQuotaTelemetry";
 
 import { getProviderCredentialsWithQuotaPreflight } from "./auth";
 import { isCredentialDiagnosticSentinel } from "./credentialSentinel";
@@ -12,6 +13,7 @@ interface ImageGenerationResult {
   status?: number;
   error?: unknown;
   data?: unknown;
+  telemetry?: { codexQuota?: CodexImageQuotaTelemetryShape };
   // #8307: opt-in signal a provider handler can set (via
   // saveImageErrorResult's `retryable` option) when a non-401 failure is
   // still account-specific — e.g. a ChatGPT account that can run Codex but
@@ -192,6 +194,10 @@ export async function executeImageWithCredentialFallback({
       "Image credential is outside the API key's allowed connections"
     );
     if (scopedDenial) return scopedDenial;
+    // A Rosebud request binds to one CLI profile even when the result is uncertain.
+    if (provider === "rosebud") {
+      return { credentials: currentCredentials, result: await execute(currentCredentials) };
+    }
     if (connectionId && excludedConnectionIds.has(connectionId)) break;
     if (connectionId) excludedConnectionIds.add(connectionId);
 
