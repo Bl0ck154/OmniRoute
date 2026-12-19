@@ -357,17 +357,9 @@ test("the live table differs from the hand-maintained table only in the recorded
       },
     });
   } else if (oldRows.size === 86) {
-    // A derived refresh wrote the generated table through the W23 rows.
-    // Logfare shut down 2026-12-17: its catalog row leaves, so the hand-written
-    // table (still carrying the row until the next derived refresh) differs by it.
-    assert.deepEqual(differences, {
-      gemini,
-      ...pr23022,
-      logfare: {
-        before: ["recurring", "behind a Discord check", "—", "caution", "4"],
-        after: undefined,
-      },
-    });
+    // The 2026-12-17 derived refresh wrote the generated table through the #23022 rows
+    // and dropped Logfare; only the new Gemini rows differ from the live table.
+    assert.deepEqual(differences, { gemini });
   } else if (oldRows.size === 84) {
     // The 2026-12-13 derived refresh wrote the generated table through the Nabh Cloud row.
     assert.deepEqual(differences, { gemini, ...w23, ...pr23022 });
