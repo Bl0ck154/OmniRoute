@@ -11,6 +11,7 @@ import { rollupUsageHistoryBeforeDate } from "@/lib/usage/aggregateHistory";
 import { purgeCallLogArtifactDirectory } from "@/lib/usage/callLogArtifacts";
 
 import { DATA_DIR, DB_BACKUPS_DIR, getDbInstance } from "./core";
+import { invalidateConnectionSpeedCache } from "./readCache";
 import { deleteAgentSessionMessagesBefore } from "./agentSessionMessages";
 import { removeStaleSnapshotTemps } from "./backupRetention";
 import { getUserDatabaseSettings } from "./databaseSettings";
@@ -198,6 +199,7 @@ export async function cleanupUsageHistory(): Promise<CleanupResult> {
       // not fixed-size batches: the rollup overwrites a day's summary from the
       // raw rows left, so an interrupted run must never leave part of a day.
       await deleteWholeDaysBefore("usage_history", "timestamp", passBefore, result);
+      invalidateConnectionSpeedCache();
     }
 
     console.log(
@@ -1176,6 +1178,7 @@ export async function resetUsageHistory(period: string): Promise<ResetUsageHisto
     });
 
     runReset();
+    invalidateConnectionSpeedCache();
 
     let artifactResult: { deletedArtifacts: number; errors: number };
     if (period === "all") {
