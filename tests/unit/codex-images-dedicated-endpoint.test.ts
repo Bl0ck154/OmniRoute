@@ -27,6 +27,7 @@ const imageRoute = await import("../../src/app/api/v1/images/generations/route.t
 const imageEditRoute = await import("../../src/app/api/v1/images/edits/route.ts");
 const v1ModelsCatalog = await import("../../src/app/api/v1/models/catalog.ts");
 const { handleImageGeneration } = await import("../../open-sse/handlers/imageGeneration.ts");
+const { executeImageCombo } = await import("../../open-sse/services/imageCombo.ts");
 const { getAllImageModels } = await import("../../open-sse/config/imageRegistry.ts");
 const { getModelLockoutInfo, clearAllModelLockouts } =
   await import("../../open-sse/services/accountFallback.ts");
@@ -880,4 +881,76 @@ test("Codex image fan-out retains quota rejection evidence after an earlier rese
   assert.equal(result.status, 429);
   assert.equal(result.retryable, true);
   assert.equal(calls.length, 2);
+});
+
+test("Codex single-image combo failures keep falling back to the next provider (#22697)", async () => {
+  const log = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+  for (const model of ["codex/gpt-image-2", "codex/gpt-5.6-sol"]) {
+    await resetStorage();
+    await providersDb.createProviderConnection({
+      provider: "codex",
+      authType: "apikey",
+      name: "single-image-combo-codex",
+      apiKey: "codex-oauth-token",
+      isActive: true,
+      testStatus: "active",
+      providerSpecificData: {},
+    });
+    await providersDb.createProviderConnection({
+      provider: "openrouter",
+      authType: "apikey",
+      name: "single-image-combo-openrouter",
+      apiKey: "sk-or-single-image",
+      isActive: true,
+      testStatus: "active",
+      rateLimitedUntil: null,
+    });
+    const comboName = "codex-single-image-combo";
+    await combosDb.createCombo({
+      name: comboName,
+      strategy: "priority",
+      models: [model, "openrouter/google/gemini-3.1-flash-image-preview"],
+    });
+    const request = () =>
+      new Request("http://localhost/api/v1/images/generations", { method: "POST" });
+    const combo = (n: number) =>
+      executeImageCombo(
+        comboName,
+        { model: comboName, prompt: "kitten", n },
+        { request: request(), policy: { apiKeyInfo: { id: "k", name: "k" } } },
+        Date.now(),
+        log as never
+      );
+
+    // n=1: one Codex 5xx must stay non-terminal and reach the next provider.
+    const singleCalls: Captured[] = [];
+    captureFetch(singleCalls, () => {
+      const url = singleCalls[singleCalls.length - 1].url;
+      if (url.includes("/backend-api/codex/")) {
+        return Response.json({ error: { message: "Bad gateway" } }, { status: 502 });
+      }
+      return Response.json({ created: 1790000000, data: [{ b64_json: "b3RoZXI=" }] });
+    });
+    const single = await combo(1);
+    assert.equal(
+      single.status,
+      200,
+      `${model}: a single-image Codex failure must fall back to the next provider`
+    );
+    const singleBody = (await single.json()) as { data: Array<{ b64_json?: string }> };
+    assert.equal(singleBody.data[0].b64_json, "b3RoZXI=");
+    assert.equal(singleCalls.length, 2, `${model}: one Codex attempt, then the next provider`);
+    assert.ok(singleCalls[0].url.includes("/backend-api/codex/"));
+    assert.ok(singleCalls[1].url.includes("openrouter.ai/api/v1/images/generations"));
+
+    // n=2: the replay guard must still stop the combo after an ambiguous fan-out.
+    const batchCalls: Captured[] = [];
+    captureFetch(batchCalls, () =>
+      Response.json({ error: { message: "Bad gateway" } }, { status: 502 })
+    );
+    const batch = await combo(2);
+    assert.equal(batch.status, 502, `${model}: an n>1 ambiguous Codex fan-out must stay terminal`);
+    assert.equal(batchCalls.length, 2, `${model}: no fallback target after an ambiguous batch`);
+    assert.ok(batchCalls.every((call) => call.url.includes("/backend-api/codex/")));
+  }
 });

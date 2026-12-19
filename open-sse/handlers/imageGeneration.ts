@@ -2955,7 +2955,7 @@ async function handleCodexImageGeneration({
     Array.from({ length: requestedCount }, () => fetchOneImage())
   );
 
-  const failure = selectHostedImageBatchFailure(imageResults);
+  const failure = selectHostedImageBatchFailure(imageResults, requestedCount);
   if (failure) return saveImageErrorResult(failure);
 
   const collected: Array<{ b64_json: string; revised_prompt?: string }> = [];
@@ -3008,7 +3008,8 @@ type HostedImageFailure = Parameters<typeof saveImageErrorResult>[0];
 
 /** A paid fan-out can rotate accounts only when every child was rejected. */
 function selectHostedImageBatchFailure(
-  results: ReadonlyArray<{ ok: true } | { ok: false; error: HostedImageFailure }>
+  results: ReadonlyArray<{ ok: true } | { ok: false; error: HostedImageFailure }>,
+  requestedCount: number
 ): HostedImageFailure | undefined {
   const failures = results.filter((result) => result.ok === false);
   if (failures.length === 0) return undefined;
@@ -3019,9 +3020,16 @@ function selectHostedImageBatchFailure(
     failures.find((result) => result.error.submissionState === "ambiguous") ||
     failures.find((result) => result.error.status !== 401 && !result.error.retryable) ||
     failures[0];
-  return ambiguous
-    ? { ...failure.error, retryable: false, submissionState: "ambiguous" }
-    : failure.error;
+  if (!ambiguous) return failure.error;
+  // A single-image request has no partially successful batch to protect. Keep the
+  // pre-fan-out behavior so a combo can move on to its next provider after one 5xx
+  // or network failure; only a multi-image fan-out must stop to avoid replaying a
+  // paid submission that may have produced some of the requested images.
+  if (requestedCount <= 1) {
+    const { submissionState: _submissionState, ...error } = failure.error;
+    return error;
+  }
+  return { ...failure.error, retryable: false, submissionState: "ambiguous" };
 }
 
 type CodexImageEditResult =

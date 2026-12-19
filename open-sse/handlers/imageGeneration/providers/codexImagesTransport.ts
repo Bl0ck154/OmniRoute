@@ -383,9 +383,13 @@ function codexImagesHttpFailure(
 function selectCodexImagesBatchFailure(
   failures: CodexImagesFailureOutcome[],
   outcomes: CodexImagesOutcome[],
-  requestBodyForLog: Record<string, unknown>
+  requestBodyForLog: Record<string, unknown>,
+  requestedCount: number
 ): CodexImagesFailureResult {
-  const ambiguous = failures.some((failure) => failure.ambiguous);
+  // A single-image request has no partial batch to protect, so an ambiguous
+  // submission must not stop the combo from trying its next provider. A fan-out
+  // with n > 1 keeps the guard: replaying it could duplicate paid images.
+  const ambiguous = requestedCount > 1 && failures.some((failure) => failure.ambiguous);
   const isAccountRejection = (failure: CodexImagesFailureOutcome) =>
     !failure.ambiguous &&
     (failure.retryable || failure.status === 401 || (failure.quotaResetAtMs ?? 0) > 0);
@@ -454,7 +458,12 @@ export async function executeCodexImagesTransport(
 
   const failures = outcomes.filter(isCodexImagesFailureOutcome);
   if (failures.length > 0 && failures.length === outcomes.length) {
-    return selectCodexImagesBatchFailure(failures, outcomes, requestBodyForLog);
+    return selectCodexImagesBatchFailure(
+      failures,
+      outcomes,
+      requestBodyForLog,
+      params.requestedCount
+    );
   }
 
   return collectCodexImagesBatch(outcomes, params.requestedCount, requestBodyForLog);
